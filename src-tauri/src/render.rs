@@ -131,6 +131,9 @@ pub struct Job {
     // голосовой чат и на повторе от лица убитого; по умолчанию на повторе он выключен
     #[serde(default)]
     replay_voice: bool,
+    // пометка на повторе от лица убитого: рамка видоискателя, «● REC», «VICTIM POV»
+    #[serde(default = "yes")]
+    replay_mark: bool,
     // h264_nvenc / h264_amf / h264_qsv, если включено кодирование на GPU (см. detect_gpu_encoder)
     #[serde(default)]
     gpu_encoder: Option<String>,
@@ -452,6 +455,60 @@ fn hs_zoom_filter(kills: &[f64], w: u32, h: u32) -> Option<String> {
     Some(format!(
         "scale=w='trunc(iw*{z}/2)*2':h='trunc(ih*{z}/2)*2':eval=frame,crop=w={w}:h={h}:x='(iw-ow)/2':y='(ih-oh)/2'"
     ))
+}
+
+// Пометка повтора от лица убитого, как видоискатель камеры: уголки рамки, мигающая красная точка
+// «REC», подпись «VICTIM POV» (с номером повтора, если их несколько), чуть приглушённый цвет и
+// виньетка. Только на отрезке повторов; w/h — итоговый кадр (после растяжения 4:3).
+fn replay_mark_filter(cl: &Clip, segs: &[(f64, Option<f64>, f64)], w: u32, h: u32) -> Option<String> {
+    let reps = replays(cl);
+    if reps.is_empty() { return None; }
+    // повторы дописаны в запись сразу после клипа, друг за другом
+    let mut rec = cl.end.saturating_sub(cl.start) as f64 / TICKRATE;
+    let wins: Vec<(f64, f64)> = reps.iter().map(|&(a, b, _)| {
+        let t0 = rec;
+        rec += b.saturating_sub(a) as f64 / TICKRATE;
+        (out_time(segs, t0), out_time(segs, rec))
+    }).collect();
+    let (w0, w1) = (wins[0].0, wins.last()?.1);
+    let on = format!("between(t,{w0:.3},{w1:.3})");
+    let (wf, hf) = (w as f64, h as f64);
+    let m = (hf * 0.045).round();
+    let len = (hf * 0.075).round();
+    let th = (hf / 300.0).round().max(2.0);
+    let mut f: Vec<String> = vec![
+        format!("eq=saturation=0.8:contrast=1.05:enable='{on}'"),
+        format!("vignette=angle=PI/4.2:enable='{on}'"),
+    ];
+    // уголки рамки видоискателя
+    let (r, b) = (wf - m, hf - m);
+    for (x, y, bw, bh) in [
+        (m, m, len, th), (m, m, th, len),
+        (r - len, m, len, th), (r - th, m, th, len),
+        (m, b - th, len, th), (m, b - len, th, len),
+        (r - len, b - th, len, th), (r - th, b - len, th, len),
+    ] {
+        f.push(format!("drawbox=x={x}:y={y}:w={bw}:h={bh}:color=white@0.9:t=fill:enable='{on}'"));
+    }
+    if Path::new(DAMAGE_FONT).exists() {
+        let font = DAMAGE_FONT.replacen(':', "\\:", 1);
+        let fs = (hf / 24.0).round();
+        // tx — отступ слева, cy — середина строки по высоте (все надписи центруются по ней)
+        let (tx, cy) = (m + len * 0.45, m + len * 0.4 + fs * 0.5);
+        let txt = |text: &str, size: f64, x: String, color: &str, en: &str| format!(
+            "drawtext=fontfile='{font}':text='{text}':fontsize={size}:fontcolor={color}:borderw=2:bordercolor=black@0.6\
+             :x={x}:y={cy}-th/2:enable='{en}'"
+        );
+        // точка мигает раз в секунду, как у камеры
+        f.push(txt("●", (fs * 1.5).round(), format!("{tx}"), "0xFF2D2D", &format!("{on}*lt(mod(t-{w0:.3},1),0.6)")));
+        f.push(txt("REC", fs, format!("{}", tx + fs * 1.35), "white", &on));
+        let n = wins.len();
+        for (i, &(a, z)) in wins.iter().enumerate() {
+            let label = if n > 1 { format!("VICTIM POV  {}/{n}", i + 1) } else { "VICTIM POV".into() };
+            f.push(txt(&label, fs, format!("w-tw-{tx}"), "white", &format!("gte(t,{a:.3})*lt(t,{z:.3})")));
+        }
+    }
+    Some(f.join(","))
 }
 
 // Секунда записи -> секунда готового клипа с учётом отрезков slow-mo
@@ -1275,10 +1332,19 @@ fn finish_take(j: &Job, ff: &Path, d: &Path, clip: &Clip, dst: &Path, hud_dir: O
 
     // «растянутый» 4:3: как в игре на stretched-разрешении — кадр 4:3 растягивается до 16:9 той же высоты.
     // Последним шагом, чтобы текст песни, HUD и зумы растянулись вместе с картинкой, как в игре.
+    let mut out_w = j.width;
     if j.stretch && j.width * 3 == j.height * 4 {
         let sw = ((j.height as f64 * 16.0 / 9.0 / 2.0).round() * 2.0) as u32;
         filter += &format!(";{vout}scale={sw}:{}:flags=lanczos,setsar=1[vst]", j.height);
         vout = "[vst]";
+        out_w = sw;
+    }
+    // пометка «REC / VICTIM POV» на повторах — после растяжения, чтобы рамка и буквы не плющились
+    if j.replay_mark {
+        if let Some(rf) = replay_mark_filter(clip, &clip_segs(j, clip), out_w, j.height) {
+            filter += &format!(";{vout}{rf}[vrec]");
+            vout = "[vrec]";
+        }
     }
 
     let encode = |enc: Option<&str>| {
@@ -1737,6 +1803,19 @@ mod replay_voice_tests {
         assert!(end.contains("tv_listen_voice_indices_h 0\ntv_listen_voice_indices 1023\n"));
         // голос возвращается раньше, чем начнётся следующий клип
         assert!(end.find("tv_listen_voice_indices 1023").unwrap() < end.find("demo_gototick").unwrap());
+    }
+
+    #[test]
+    fn replay_mark_covers_only_the_replays() {
+        let j = job(false);
+        assert!(j.replay_mark);
+        // клип 1000..2000 — 15.625 с, повтор 2000-64-77 .. 2000-64+48 — 125 тиков
+        let f = replay_mark_filter(&j.clips[0], &clip_segs(&j, &j.clips[0]), 1280, 960).unwrap();
+        assert!(f.contains("between(t,15.625,17.578)"));
+        assert!(f.contains("VICTIM POV"));
+        let mut c = j.clips[0].clone();
+        c.cine = None;
+        assert!(replay_mark_filter(&c, &clip_segs(&j, &c), 1280, 960).is_none());
     }
 
     #[test]

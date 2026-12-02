@@ -132,7 +132,7 @@ const HUD_MODES = [
 
 // Настройки клипа (эффекты, камера, голоса, видео, тайминги) переживают рендер и перезапуск —
 // читаются один раз при старте, пишутся при каждом изменении (cf-clip)
-const FX_DEFAULT = { slowmo: false, damage: false, xray: false, hideDemoUi: true, hud: "full", camVictim: true, replayVoice: false, voiceTail: true, camOrbit: false, killFlash: false, flashColor: "pink", hsZoom: false, rtx: false, ultra: false, potato: false };
+const FX_DEFAULT = { slowmo: false, damage: false, xray: false, hideDemoUi: true, hud: "full", camVictim: true, replayMark: true, replayVoice: false, voiceTail: true, camOrbit: false, killFlash: false, flashColor: "pink", hsZoom: false, rtx: false, ultra: false, potato: false };
 const SAVED_CLIP = (() => {
   try { const v = JSON.parse(localStorage.getItem("cf-clip") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 })();
@@ -1688,6 +1688,11 @@ const voicePayload = useMemo(() => {
             <Toggle label={tr("Повтор от лица убитого")} hint={tr("После клипа - каждый фраг глазами его жертвы")}
               checked={fx.camVictim} onChange={(v) => setFx({ ...fx, camVictim: v })}
               help={tr("Клип идет как обычно - видно, как ты убиваешь. Потом по очереди для каждого килла демка отматывается примерно на 1.2 с назад и показывает его глазами убитого - до смерти и еще немного после, чтобы было видно, как он падает. Повторы дописываются в конец клипа: 4 килла - 4 коротких повтора по ~2 с.")} />
+            {fx.camVictim && (
+              <Toggle label={tr("Пометка REC на повторе")} hint={tr("Рамка камеры, мигающий REC и VICTIM POV")}
+                checked={fx.replayMark !== false} onChange={(v) => setFx({ ...fx, replayMark: v })}
+                help={tr("Чтобы на видео сразу было понятно, что пошел повтор от лица убитого: на время повторов по углам кадра появляется рамка видоискателя, слева мигает красная точка REC, справа подпись VICTIM POV (с номером, если повторов несколько), а цвет становится чуть приглушенным.")} />
+            )}
             {fx.camVictim && (
               <Toggle label={tr("Голосовой чат на повторе")} hint={tr("Выключен: на повторе слышно только игру")}
                 checked={!!fx.replayVoice} onChange={(v) => setFx({ ...fx, replayVoice: v })}
