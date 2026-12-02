@@ -297,6 +297,12 @@ pub struct LastRender {
     pub rec_fps: u32,
     #[serde(default)]
     pub takes: usize,
+    // демка каждого куска: запись подходит для «Пересобрать без игры» только тем же демкам
+    #[serde(default)]
+    pub demos: Vec<String>,
+    // сколько моментов (готовых клипов): момент с вырезанным поиском записан несколькими кусками
+    #[serde(default)]
+    pub moments: usize,
 }
 
 fn read_last(out: &Path) -> Option<LastRender> {
@@ -1351,11 +1357,16 @@ pub fn start_render(app: AppHandle, job: Job) -> Result<(), String> {
     let meta = LastRender {
         clips: job.clips.iter().map(|c| (c.start, c.end)).collect(),
         width: job.width, height: job.height, rec_fps, takes: 0,
+        demos: job.clips.iter().map(|c| c.demo.clone().unwrap_or_else(|| job.demo.clone())).collect(),
+        moments: {
+            let mut groups = std::collections::HashSet::new();
+            job.clips.iter().filter(|c| c.group.is_none_or(|g| groups.insert(g))).count()
+        },
     };
     if reuse {
         // сырьё прошлого рендера переносим во временную папку — дальше всё как после записи
         let last = read_last(&out_dir).ok_or("нет сохраненной записи прошлого рендера")?;
-        if last.clips != meta.clips || last.takes != meta.clips.len() {
+        if last.clips != meta.clips || last.takes != meta.clips.len() || last.demos != meta.demos {
             return Err("клипы изменились с прошлого рендера, нужна новая запись".into());
         }
         if (last.width, last.height) != (job.width, job.height) {

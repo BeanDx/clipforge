@@ -1007,6 +1007,12 @@ export default function HighlightRenderer() {
     return [...seen.values()].filter(Boolean);
   };
   const nClips = multi ? allPicked.length : picked.size;
+  // «Пересобрать без игры» — только если прошлая запись сделана из тех же демок, что выбраны сейчас
+  // (в старых записях демок нет — для них кнопку не показываем)
+  const pickedDemos = new Set(multi ? allPicked.map((e) => e.demo) : demo ? [demo.path] : []);
+  const lastDemos = new Set(lastRender?.demos || []);
+  const reuseFits = !!lastRender && lastDemos.size > 0 && lastDemos.size === pickedDemos.size
+    && [...lastDemos].every((d) => pickedDemos.has(d));
   const nDemos = new Set(allPicked.map((e) => e.demo)).size;
   // карточка игрока (src/card.js): превью в окне, сохранить PNG или скопировать в буфер для Discord
   const [card, setCard] = useState(null);
@@ -2306,11 +2312,11 @@ const voicePayload = useMemo(() => {
               <button type="button" className="go go--stop" onClick={stopRender}>{tr("Остановить")}</button>
             ) : (
               <div className="launch__btns">
-                {lastRender && (
+                {reuseFits && (
                   <button type="button" className="go go--ghost go--reuse" disabled={!canRender} onClick={() => startRender(true, null, multi ? allPicked : null).catch(() => {})}
                     title={tr("Заново наложить музыку, текст, замедления, цифры урона и HUD на запись прошлого рендера - без запуска CS2. Клипы и разрешение должны совпадать; скины, X-ray, FOV и viewmodel остаются как были записаны.")}>
                     {tr("Пересобрать без игры")}
-                    <small className="mono">{lastRender.clips.length} {tr("клип. ·")} {lastRender.width}×{lastRender.height}</small>
+                    <small className="mono">{lastRender.moments || lastRender.clips.length} {tr("клип. ·")} {lastRender.width}×{lastRender.height}</small>
                   </button>
                 )}
                 {compareList.length > 0 && (
