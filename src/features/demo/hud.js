@@ -3,6 +3,8 @@
 // Все размеры заданы для 1080 пикселей по короткой стороне и масштабируются, поэтому HUD
 // одинаково помещается в 16:9, 4:3, 1:1 и 9:16.
 
+import { drawKeys } from "./keys";
+
 const TICKRATE = 64;
 // Stratum2 — шрифт HUD CS2: если он установлен в системе, будет он; иначе близкий Bahnschrift
 const FONT = '"Stratum2", "Stratum2 Bold", "Bahnschrift", "Arial Narrow", sans-serif';
@@ -252,18 +254,45 @@ export function drawHud(ctx, s, W, H) {
 const pngOf = (canvas) => new Promise((ok, fail) =>
   canvas.toBlob((b) => (b ? b.arrayBuffer().then((a) => ok(new Uint8Array(a)), fail) : fail(new Error("canvas.toBlob"))), "image/png"));
 
-// Рисует все кадры HUD клипа и отдаёт их в save(name, bytes); возвращает текст ffconcat.
+// Клавиши по замерам (scripts/hud.cjs): на каждый замер — маска, скорость, хвост скорости
+// для «пульсометра» и выстрелы в этом хвосте
+const TRAIL_SAMPLES = 48; // 1.5 с при замере раз в 2 тика
+function keySegments(kd, clipStart) {
+  if (!kd?.keys?.length) return [];
+  const out = [];
+  for (let i = 0; i < kd.keys.length; i++) {
+    const tick = kd.from + i * kd.step;
+    if (tick < clipStart) continue;
+    const a = Math.max(0, i - TRAIL_SAMPLES);
+    const trail = kd.speed.slice(a, i + 1);
+    const shots = (kd.shots || [])
+      .map((st) => Math.round((st - kd.from) / kd.step) - a)
+      .filter((j) => j >= 0 && j < trail.length);
+    const state = { keys: kd.keys[i], speed: kd.speed[i], trail, shots };
+    out.push({ key: JSON.stringify([state.keys, trail, shots]), state, t: (tick - clipStart) / TICKRATE });
+  }
+  return out;
+}
+
+// Рисует все кадры клипа — HUD матча и/или клавиши — и отдаёт их в save(name, bytes); возвращает текст ffconcat.
+// data — {hud: [замеры], keys: {...} | null} из scripts/hud.cjs; panels — рисовать ли HUD матча.
 // end — секунда конца самого клипа в записи: дальше идут повторы глазами жертв и реакция на спавне,
 // там HUD игрока не нужен. hide — отрезки [от, до] в секундах записи без HUD (облёт камеры).
-export async function renderHudFrames(samples, clipStart, W, H, save, { end = null, hide = [] } = {}) {
-  const raw = hudSegments(samples, clipStart);
+export async function renderHudFrames(data, clipStart, W, H, save, { end = null, hide = [], panels = true } = {}) {
+  const raw = panels ? hudSegments(data?.hud || [], clipStart) : [];
+  const keys = keySegments(data?.keys, clipStart);
   const hidden = (t) => (end != null && t >= end) || hide.some(([a, b]) => t >= a && t < b);
-  const times = [...new Set([0, ...raw.map((x) => x.t), ...hide.flat(), ...(end != null ? [end] : [])])]
+  const times = [...new Set([0, ...raw.map((x) => x.t), ...keys.map((x) => x.t), ...hide.flat(), ...(end != null ? [end] : [])])]
     .filter((t) => t >= 0).sort((a, b) => a - b);
   const segs = [];
+  let hi = -1, ki = -1;
   for (const t of times) {
-    const cur = [...raw].reverse().find((x) => x.t <= t);
-    const seg = !cur || hidden(t) ? { key: "empty", state: null, t } : { ...cur, t };
+    while (hi + 1 < raw.length && raw[hi + 1].t <= t) hi++;
+    while (ki + 1 < keys.length && keys[ki + 1].t <= t) ki++;
+    const h = hi >= 0 ? raw[hi] : null, kk = ki >= 0 ? keys[ki] : null;
+    const seg = hidden(t) || (!h && !kk)
+      ? { key: "empty", state: null, t }
+      : { key: `${h?.key ?? ""}|${kk?.key ?? ""}`, state: { hud: h?.state ?? null, keys: kk?.state ?? null }, t };
     if (segs.length && segs[segs.length - 1].key === seg.key) continue;
     segs.push(seg);
   }
@@ -277,7 +306,8 @@ export async function renderHudFrames(samples, clipStart, W, H, save, { end = nu
     let name = cache.get(s.key);
     if (!name) {
       name = `f${String(cache.size).padStart(4, "0")}.png`;
-      drawHud(ctx, s.state, W, H);
+      drawHud(ctx, s.state?.hud ?? null, W, H);
+      if (s.state?.keys) drawKeys(ctx, s.state.keys, W, H);
       await save(name, await pngOf(canvas));
       cache.set(s.key, name);
     }

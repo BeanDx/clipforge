@@ -1,5 +1,6 @@
 // Состояние игрока для HUD «как в матче» по тикам клипов.
-// argv: <demo> <steamid> <JSON [[start,end], ...]>  →  stdout: JSON [[sample, ...], ...] по клипу
+// argv: <demo> <steamid> <JSON [[start,end], ...]> [mode]  →  stdout: JSON [{hud, keys}, ...] по клипу
+// mode — через запятую: "hud" (панель игрока и табло), "keys" (нажатые клавиши и скорость)
 const { parseTicks, parseEvent } = require("@laihoe/demoparser2");
 
 const STEP = 4; // 16 замеров в секунду — HUD меняется не чаще
@@ -21,9 +22,57 @@ const RESERVE = {
   "CZ75-Auto": 12, "Dual Berettas": 120, "Desert Eagle": 35, "R8 Revolver": 8,
 };
 
+// Клавиши: битовая маска как в src/features/demo/keys.js
+// Shift — бит IN_SPEED сырой маски кнопок (is_walking в демке значит другое и горит на беге).
+// Скорость считаем по смещению между замерами: velocity_X/Y в демках CS2 бывают мусором.
+const KEY_PROPS = ["FORWARD", "LEFT", "BACK", "RIGHT", "FIRE", "RIGHTCLICK", "JUMP", "DUCK", "usercmd_buttonstate_1", "X", "Y"];
+const IN_SPEED = 65536;
+const KEY_STEP = 2; // 32 замера в секунду: короткий контрстрейф (~5 тиков) не теряется
+const TRAIL = 96; // история скорости для «пульсометра» — 1.5 с до начала клипа тоже нужна
+// выстрел — только из оружия, не взмах ножом и не бросок гранаты
+const NOT_GUN = /knife|bayonet|grenade|flashbang|smoke|molotov|incgrenade|decoy|c4|taser|melee/i;
+const BURST_GAP = 16; // первая пуля очереди: до неё 0.25 с тишины
+
+function keysFor(file, steamid, ranges) {
+  let fires = [];
+  try {
+    fires = parseEvent(file, "weapon_fire", [], [])
+      .filter((e) => String(e.user_steamid) === String(steamid) && !NOT_GUN.test(String(e.weapon || "")))
+      .map((e) => Number(e.tick)).sort((a, b) => a - b);
+  } catch { /* без выстрелов — просто без точек */ }
+  const firsts = fires.filter((t, i) => i === 0 || t - fires[i - 1] > BURST_GAP);
+  return ranges.map(([start, end]) => {
+    const from = Math.max(0, start - TRAIL);
+    const ticks = [];
+    for (let t = from; t <= end; t += KEY_STEP) ticks.push(t);
+    const rows = new Map(parseTicks(file, KEY_PROPS, ticks, [steamid])
+      .filter((r) => String(r.steamid) === String(steamid)).map((r) => [Number(r.tick), r]));
+    const keys = [], speed = [];
+    let prev = null;
+    for (const t of ticks) {
+      const r = rows.get(t);
+      if (!r) { keys.push(0); speed.push(speed.at(-1) ?? 0); prev = null; continue; }
+      const shift = (Number(r.usercmd_buttonstate_1 || 0) & IN_SPEED) !== 0;
+      keys.push((r.FORWARD ? 1 : 0) | (r.LEFT ? 2 : 0) | (r.BACK ? 4 : 0) | (r.RIGHT ? 8 : 0) | (r.FIRE ? 16 : 0)
+        | (r.RIGHTCLICK ? 32 : 0) | (r.JUMP ? 64 : 0) | (r.DUCK ? 128 : 0) | (shift ? 256 : 0));
+      let v = prev ? Math.hypot(r.X - prev.X, r.Y - prev.Y) * 64 / (t - prev.t) : 0;
+      if (!(v <= 400)) v = speed.at(-1) ?? 0; // телепорт на спавн или пропуск — держим прошлое значение
+      speed.push(Math.round(v));
+      prev = { X: r.X, Y: r.Y, t };
+    }
+    return { from, step: KEY_STEP, keys, speed, shots: firsts.filter((t) => t >= from && t <= end) };
+  });
+}
+
 try {
-  const [file, steamid, rangesJson] = process.argv.slice(2);
+  const [file, steamid, rangesJson, modeArg] = process.argv.slice(2);
   const ranges = JSON.parse(rangesJson);
+  const mode = new Set(String(modeArg || "hud").split(","));
+  if (!mode.has("hud")) {
+    const keys = keysFor(file, steamid, ranges);
+    process.stdout.write(JSON.stringify(keys.map((k) => ({ hud: [], keys: k }))));
+    process.exit(0);
+  }
   const freezeEnds = parseEvent(file, "round_freeze_end", [], []).map((e) => Number(e.tick)).sort((a, b) => a - b);
   const ticksOf = (name) => { try { return parseEvent(file, name, [], []).map((e) => Number(e.tick)).sort((a, b) => a - b); } catch { return []; } };
   const roundEnds = ticksOf("round_end").filter((t) => t > 1);
@@ -91,7 +140,8 @@ try {
     }
     return samples;
   });
-  process.stdout.write(JSON.stringify(out, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+  const keys = mode.has("keys") ? keysFor(file, steamid, ranges) : [];
+  process.stdout.write(JSON.stringify(out.map((hud, i) => ({ hud, keys: keys[i] || null })), (_, v) => (typeof v === "bigint" ? v.toString() : v)));
 } catch (e) {
   process.stderr.write(String(e && e.message ? e.message : e));
   process.exit(1);

@@ -157,9 +157,12 @@ pub struct Job {
     // «Картошка»: графика без освещения и с упрощёнными моделями (POTATO_CMDS), как в мем-эдитах из ТТ
     #[serde(default)]
     potato: bool,
-    // "full" — HUD как в демке, "killfeed" — только килфид. "match" (свой HUD игрока) пока не реализован.
+    // "full" — HUD как в демке, "killfeed" — только килфид, "match" — свой HUD игрока (кадры hud_N от фронтенда)
     #[serde(default)]
     hud: String,
+    // Нажатые клавиши и скорость поверх видео — те же кадры hud_N, с любым режимом HUD
+    #[serde(default)]
+    keys: bool,
     // Метка времени запуска рендера ("2026-10-30_15-40-12") — имя временной папки и префикс клипов
     #[serde(default)]
     stamp: String,
@@ -802,10 +805,12 @@ pub(crate) fn run_node(script: &str, args: &[&str]) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|e| e.to_string())
 }
 
-// Состояние игрока по тикам клипов для HUD «как в матче» (scripts/hud.cjs). ranges — JSON [[start,end],...]
+// Состояние игрока по тикам клипов для HUD «как в матче» и клавиш (scripts/hud.cjs).
+// ranges — JSON [[start,end],...]; mode — "hud", "keys" или "hud,keys"
 #[tauri::command]
-pub async fn parse_hud(path: String, steamid: String, ranges: String) -> Result<String, String> {
-    run_node("hud.cjs", &[&path, &steamid, &ranges])
+pub async fn parse_hud(path: String, steamid: String, ranges: String, mode: Option<String>) -> Result<String, String> {
+    let mode = mode.unwrap_or_else(|| "hud".into());
+    run_node("hud.cjs", &[&path, &steamid, &ranges, &mode])
 }
 
 // Положение игрока вокруг киллов и сдвиг игрового времени — для облёта камерой (scripts/cine.cjs)
@@ -1658,7 +1663,7 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
                 };
                 // Сырьё удаляем только после удачной склейки — иначе оставляем, чтобы запись не пропала
                 let hud_dir = work.join(format!("hud_{i}"));
-                let hud = (job.hud == "match").then_some(hud_dir.as_path());
+                let hud = (job.hud == "match" || job.keys).then_some(hud_dir.as_path());
                 let lyr_dir = work.join(format!("lyr_{i}"));
                 let done_before = handled.len() - 1;
                 let on_progress = |f: f64| emit(rec, (done_before as f64 + f) / total as f64);

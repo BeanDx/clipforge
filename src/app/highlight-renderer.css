@@ -536,6 +536,10 @@
 .pv-kill-t { fill: #e05a4f !important; }
 .hint__pop.is-below { bottom: auto; top: calc(100% + 9px); transform: translate(calc(-50% + var(--dx, 0px)), -4px); }
 .hint:hover .hint__pop { opacity: 1; visibility: visible; transform: translate(calc(-50% + var(--dx, 0px)), 0); }
+/* сбоку от «?»: высокой подсказке не хватило места ни сверху, ни снизу (--dy считает Hint) */
+.hint__pop.is-side { bottom: auto; top: var(--dy, 0px); left: calc(100% + 9px); transform: translateX(-4px); }
+.hint__pop.is-side.is-left { left: auto; right: calc(100% + 9px); transform: translateX(4px); }
+.hint:hover .hint__pop.is-side { transform: none; }
 /* блок с открытой подсказкой поверх соседних (у блоков свой слой из-за анимации появления) */
 /* z-index ниже шапки (.topbar, 5) — иначе блок перекрывал закреплённую шапку */
 .grid > :has(.hint:hover) { position: relative; z-index: 2; }

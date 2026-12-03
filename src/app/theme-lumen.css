@@ -331,8 +331,10 @@ html[data-theme="lumen"] .app .hm-hero {
 html[data-theme="lumen"] .app .hm-chip { border-radius: 999px; }
 
 /* ---------- пошаговый режим «Клипов» ---------- */
+/* Полоса шагов прилипает к верху. Выше блока с открытой подсказкой (z-index 7): иначе его фон
+   закрывает полосу, а сама подсказка и так открывается ниже неё (place в Hint) */
 html[data-theme="lumen"] .wz {
-  position: sticky; top: 40px; z-index: 6;
+  position: sticky; top: 40px; z-index: 8;
   display: flex; flex-direction: column; gap: 10px;
   padding: 10px; border-radius: 18px;
   background: rgba(16,16,22,.82); backdrop-filter: blur(18px) saturate(1.3);
@@ -382,7 +384,7 @@ html[data-theme="lumen"] .grid--wizard > .launch,
 html[data-theme="lumen"] .grid--wizard > .wz-review { animation: wz-in .35s cubic-bezier(.2,.7,.3,1) both; }
 @keyframes wz-in { from { opacity: 0; transform: translateY(10px) scale(.995); } }
 
-/* блок с открытой подсказкой — над прилипшей полосой шагов, иначе она её режет */
+/* блок с открытой подсказкой — над соседними блоками (полоса шагов и «Назад / Далее» всё равно выше) */
 html[data-theme="lumen"] .grid > :has(.hint:hover) { z-index: 7; }
 
 /* «Назад / Далее» прилипают к низу окна. Выше блока с открытой подсказкой (z-index 7): иначе его фон

@@ -36,6 +36,7 @@ import { Chicken } from "../features/chicken/Chicken";
 import { useChickenPrefs, setChickenPrefs } from "../features/chicken/prefs";
 import shotHudMatch from "../assets/previews/hud-match.webp";
 import shotHudDemo from "../assets/previews/hud-demo.webp";
+import shotHudKeys from "../assets/previews/hud-keys.webp";
 import shotPotato from "../assets/previews/gfx-potato.webp";
 import "./highlight-renderer.css";
 import "./theme-lumen.css";
@@ -138,7 +139,7 @@ const HUD_MODES = [
 
 // Настройки клипа (эффекты, камера, голоса, видео, тайминги) переживают рендер и перезапуск —
 // читаются один раз при старте, пишутся при каждом изменении (cf-clip)
-const FX_DEFAULT = { slowmo: false, damage: false, xray: false, hideDemoUi: true, hud: "full", camVictim: true, replayMark: true, replayVoice: false, voiceTail: true, camOrbit: false, killFlash: false, flashColor: "pink", hsZoom: false, rtx: false, ultra: false, potato: false };
+const FX_DEFAULT = { slowmo: false, damage: false, xray: false, hideDemoUi: true, hud: "full", keys: false, camVictim: true, replayMark: true, replayVoice: false, voiceTail: true, camOrbit: false, killFlash: false, flashColor: "pink", hsZoom: false, rtx: false, ultra: false, potato: false };
 const SAVED_CLIP = (() => {
   try { const v = JSON.parse(localStorage.getItem("cf-clip") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 })();
@@ -350,13 +351,22 @@ function SlowmoCurve() {
 
 // Окошко подсказки поверх всего (в .app, position: fixed) — для «?» внутри прокручиваемых блоков,
 // где обычное окошко обрезалось бы краем прокрутки (заголовки таблицы досье)
+// Нижний край того, что прилипло к верху окна: шапки (.topbar) и полосы шагов (.wz). В Lumen .topbar —
+// боковое меню во всю высоту окна, его низ — низ окна; это не шапка, поэтому высокие блоки не считаем
+function stickyTop() {
+  return Math.max(0, ...[".topbar", ".wz"].map((q) => {
+    const r = document.querySelector(q)?.getBoundingClientRect();
+    return r && r.height < window.innerHeight / 2 ? r.bottom : 0;
+  }));
+}
+
 function FloatPop({ anchor, children }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
     const el = ref.current;
     const w = el.offsetWidth, h = el.offsetHeight, m = 8;
     const left = Math.min(Math.max(anchor.left + anchor.width / 2 - w / 2, m), window.innerWidth - w - m);
-    const header = document.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0;
+    const header = stickyTop();
     const top = anchor.top - h - 9 >= header + m ? anchor.top - h - 9 : anchor.bottom + 9;
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
@@ -381,7 +391,8 @@ function Hint({ text, preview, float }) {
     );
   }
   // Окошко центрируется над «?», но сдвигается, чтобы не вылезать за края окна,
-  // и открывается вниз, если сверху его закрыла бы шапка.
+  // и открывается вниз, если сверху его закрыла бы шапка. Высокое окошко (с превью), которому
+  // не хватает места ни сверху, ни снизу, открывается сбоку от «?» и встаёт между шапкой и панелью.
   const place = (e) => {
     const pop = popRef.current;
     if (!pop) return;
@@ -390,11 +401,19 @@ function Hint({ text, preview, float }) {
     const left = r.left + r.width / 2 - w / 2;
     const dx = Math.min(Math.max(left, m), window.innerWidth - w - m) - left;
     // сверху мешают шапка и полоса шагов, снизу — прилипшая панель «Назад / Далее»
-    const header = Math.max(0, ...[".topbar", ".wz"].map((q) => document.querySelector(q)?.getBoundingClientRect().bottom ?? 0));
+    const header = stickyTop();
     const footer = document.querySelector(".wz-nav")?.getBoundingClientRect().top ?? window.innerHeight;
     const above = r.top - 9 - (header + m), below = footer - m - (r.bottom + 9);
+    const side = above < h && below < h;
+    if (side) {
+      // по высоте — по центру «?», но в пределах между шапкой и панелью; справа, если там хватает места
+      const top = Math.max(header + m, Math.min(r.top + r.height / 2 - h / 2, footer - m - h));
+      pop.style.setProperty("--dy", `${top - r.top}px`);
+      pop.classList.toggle("is-left", window.innerWidth - r.right - 9 - m < w && r.left - 9 - m > window.innerWidth - r.right - 9 - m);
+    }
     pop.style.setProperty("--dx", `${dx}px`);
-    pop.classList.toggle("is-below", above < h && below > above);
+    pop.classList.toggle("is-side", side);
+    pop.classList.toggle("is-below", !side && above < h && below > above);
   };
   return (
     <span className="hint" aria-label={text} onMouseEnter={place}
@@ -1164,7 +1183,7 @@ const voicePayload = useMemo(() => {
       ...live, voice: "none", trim: true, pad: { before: 1.5, after: 2 }, cutGaps: false, fps: 60, blur: false, merge: { on: false, keep: false },
       music: { ...live.music, enabled: false },
       fx: { ...live.fx, slowmo: false, damage: false, xray: false, camVictim: false, replayVoice: false, voiceTail: false,
-        camOrbit: false, killFlash: false, hsZoom: false, rtx: false, ultra: false, potato: false },
+        camOrbit: false, killFlash: false, hsZoom: false, rtx: false, ultra: false, potato: false, keys: false },
     } : live;
     const rl = !o && list ? list : null;
     if (rl && !rl.length) return;
@@ -1179,7 +1198,7 @@ const voicePayload = useMemo(() => {
     const sidOf = (c) => (rl ? c.steamid : pid);
     // кусок эдита: HUD всегда полный (как в TikTok-эдитах), без своих повторов и замедлений —
     // ритм делает монтаж
-    const fxJob = o ? { ...fx, slowmo: false, camVictim: false, camOrbit: false, hsZoom: false, killFlash: false, hud: "full", xray: false, potato: false } : fx;
+    const fxJob = o ? { ...fx, slowmo: false, camVictim: false, camOrbit: false, hsZoom: false, killFlash: false, hud: "full", keys: false, xray: false, potato: false } : fx;
     // «Мега-качество» — только у клипов (у эдита своя кино-графика): запись в 2 раза больше, итог чуть качественнее
     const ultraOn = !o && !!fx.rtx && !!fx.ultra;
     const { width, height } = res;
@@ -1324,12 +1343,14 @@ const voicePayload = useMemo(() => {
         });
         stopped();
       }
-      // HUD из матча: после кинокамеры — облёт должен быть уже известен
-      if (fxJob.hud === "match") {
+      // HUD из матча и клавиши: после кинокамеры — облёт должен быть уже известен
+      const panels = fxJob.hud === "match";
+      if (panels || fxJob.keys) {
         // Кадры HUD готовим заранее: по одной папке hud_N на клип внутри временной папки рендера
         setStage(tr("готовлю HUD..."));
+        const mode = [panels && "hud", fxJob.keys && "keys"].filter(Boolean).join(",");
         const states = await perDemo(sel, demoOf, sidOf, async (path, steamid, cl) => JSON.parse(await invoke("parse_hud", {
-          path, steamid, ranges: JSON.stringify(cl.map((c) => [c.start, c.end])),
+          path, steamid, ranges: JSON.stringify(cl.map((c) => [c.start, c.end])), mode,
         })));
         await fontsReady();
         const work = await join(paths.out, ".clipforge_tmp", stamp);
@@ -1341,7 +1362,7 @@ const voicePayload = useMemo(() => {
           // на облёте камеры его тоже прячем (игровой HUD в это время выключен)
           const c = sel[i], sec = (t) => (t - c.start) / 64;
           const orbit = c.cine?.orbitXml && c.cine.orbitEnd != null ? [[sec(c.cine.kill + 6), sec(Math.min(c.cine.orbitEnd, c.end - 2))]] : [];
-          const list = await renderHudFrames(states[i] || [], c.start, width, height, save, { end: sec(c.end), hide: orbit });
+          const list = await renderHudFrames(states[i] || null, c.start, width, height, save, { end: sec(c.end), hide: orbit, panels });
           await save("hud.ffconcat", new TextEncoder().encode(list));
         }
       }
@@ -1490,7 +1511,7 @@ const voicePayload = useMemo(() => {
   const skinCount = Object.keys(skinPlan.weapons || {}).length + (skinPlan.knife ? 1 : 0) + (skinPlan.gloves ? 1 : 0);
   const studioSummary = {
     video: `${res.label} · ${aspect} · ${fps} fps${blur ? ` · blur ${blurSamples}×${blurShort ? " 180°" : ""}` : ""}`,
-    effects: onList([[fx.potato, tr("картошка")], [fx.rtx && !fx.ultra, tr("кино-графика")], [fx.rtx && fx.ultra, tr("мега-качество")], [fx.slowmo, "slow-mo"], [fx.damage, tr("урон")], [fx.killFlash, tr("вспышка")], [fx.hsZoom, tr("зум на HS")], [fx.xray, "x-ray"], [fx.hud !== "full", fx.hud === "match" ? tr("HUD матча") : tr("килфид")]], tr("без эффектов")),
+    effects: onList([[fx.potato, tr("картошка")], [fx.rtx && !fx.ultra, tr("кино-графика")], [fx.rtx && fx.ultra, tr("мега-качество")], [fx.slowmo, "slow-mo"], [fx.damage, tr("урон")], [fx.killFlash, tr("вспышка")], [fx.hsZoom, tr("зум на HS")], [fx.xray, "x-ray"], [fx.hud !== "full", fx.hud === "match" ? tr("HUD матча") : tr("килфид")], [fx.keys, tr("клавиши")]], tr("без эффектов")),
     camera: onList([[fx.camVictim, tr("повтор")], [fx.camOrbit, tr("облет")]], tr("обычная")),
     sound: onList([[voice !== "none", tr("голоса: {0}", tr(VOICE_MODES.find(([k]) => k === voice)?.[1] ?? "").toLowerCase())], [music.enabled && music.path, tr("трек")], [music.enabled && music.path && music.beatFx, tr("в такт")]], tr("звук игры")),
     skins: skinCount ? tr("изменено: {0}", skinCount) : tr("как в демке"),
@@ -1710,6 +1731,12 @@ const voicePayload = useMemo(() => {
                   {tr(m.label)}{m.soon && <em className="soon">{tr("скоро")}</em>}<Hint text={tr(m.help)} preview={m.preview} />
                 </button>
               ))}
+            </div>
+            <div className="toggles">
+              <Toggle label={tr("Клавиши и скорость")} hint={tr("WASD, мышь и скорость игрока слева на экране")}
+                checked={!!fx.keys} onChange={(v) => setFx({ ...fx, keys: v })}
+                help={tr("Слева по центру кадра видно, какие клавиши зажимает игрок: WASD, Shift, Ctrl, пробел и кнопки мыши. Под ними скорость как пульсометр: линия за последние полторы секунды. Ниже пунктира скорость точная и линия зеленеет. Выстрел отмечен точкой: зеленая - стрелял, остановившись, красная - на бегу. Так видно контрстрейф. Работает с любым интерфейсом игры, на повторах глазами жертв скрыто.")}
+                preview={<Shot src={shotHudKeys} ratio="16 / 9" />} />
             </div>
           </>
         )}
