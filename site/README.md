@@ -16,7 +16,7 @@ node site/serve.mjs          # локально: http://localhost:4321
 | `config.js` | ссылки Discord / Telegram / YouTube и код GoatCounter — пустое значение скрывает блок |
 | `moments.js` | копия правил моментов из приложения — обновлять `node site/sync-moments.mjs` |
 | `demo-worker.js` | разбор `.dem` в браузере через WASM-парсер из `parser/` |
-| `media/` | шоурил и «до / после» — делаются `node site/make-media.mjs` |
+| `media/` | шторка «до / после» — делается `node site/make-media.mjs ba` |
 | `og.png` | превью ссылки 1200×630 для Discord / Telegram |
 
 Скриншоты не дублируются: деплой и `serve.mjs` берут их из `docs/screenshots` (путь `shots/`).

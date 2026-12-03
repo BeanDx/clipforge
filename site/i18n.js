@@ -43,7 +43,6 @@ export const EN = {
   "foot": "MIT · not affiliated with Valve. Counter-Strike is a trademark of Valve Corporation.",
   "rl.title": "This is the result", "rl.sub": "Not edited in a video editor. A demo, the Night Edit preset and one button.",
   "ba.before": "raw demo", "ba.after": "clipforge",
-  "rl.note": "Lyrics in any language — this edit uses a Russian track",
   "dm.title": "Drop your own demo", "dm.sub": "Parsing happens right in your browser, the file is never uploaded. See your best moments the way clipforge sees them.",
   "dm.drop": "drag it here or click", "dm.where": "FACEIT, matchmaking, Premier, SourceTV", "dm.player": "player",
   "dm.cta": "To turn these moments into a video with effects and music, you need the app.", "dm.btn": "Download clipforge", "dm.again": "another demo",

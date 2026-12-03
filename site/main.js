@@ -49,7 +49,6 @@ function applyLang(l) {
   renderRelease();
   renderNews();
   renderDemo();
-  setReel(l);
   score();
   if (lyr && !lyrTouched) { $("#lyrInput").value = UI[l].lyr; playLyrics(); }
 }
@@ -308,34 +307,14 @@ function numberSections() {
   $$("main .sec").forEach((s) => { const el = $(".sec__num", s); if (el && !s.hidden) el.textContent = String(++n).padStart(2, "0"); });
 }
 
-// ---------- шоурил и шторка «до / после» ----------
-const reelV = $("#reelVideo");
-reelV.addEventListener("error", () => { $("#reel").hidden = true; numberSections(); }, { once: true });
-// свой ролик для языка (media/reel-en.mp4, reel-ru.mp4), иначе общий reel.mp4 — он с русским треком,
-// поэтому в английской версии подписываем, что текст песни бывает на любом языке
-const reelHas = {};
-async function setReel(l) {
-  const own = `${ROOT}media/reel-${l}.mp4`;
-  if (reelHas[l] === undefined) reelHas[l] = !!(await AVAIL).reel?.[l];
-  if (l !== lang) return;
-  const src = reelHas[l] ? own : ROOT + "media/reel.mp4";
-  $("#reelNote").hidden = reelHas[l] || l === "ru";
-  if (!reelV.src.endsWith(src)) {
-    reelV.poster = reelHas[l] ? `${ROOT}media/reel-${l}.jpg` : ROOT + "media/reel.jpg";
-    reelV.src = src;
-    if (!reelV.dataset.paused) reelV.play().catch(() => {});
-  }
-}
-new IntersectionObserver(([e]) => { if (e.isIntersecting && !reelV.dataset.paused) reelV.play().catch(() => {}); else reelV.pause(); }, { threshold: 0.35 }).observe(reelV);
-$("#reelPlay").addEventListener("click", () => {
-  if (reelV.paused) { delete reelV.dataset.paused; reelV.play(); $("#reelPlay").textContent = "❚❚"; }
-  else { reelV.dataset.paused = "1"; reelV.pause(); $("#reelPlay").textContent = "▶"; }
-});
+// ---------- шторка «до / после» ----------
 (async () => {
   if (!(await AVAIL).beforeAfter) return;
   const before = $("#baBefore"), after = $("#baAfter"), frame = $("#baFrame"), handle = $("#baHandle");
   before.src = ROOT + "media/before.mp4"; after.src = ROOT + "media/after.mp4";
   $("#ba").hidden = false;
+  $("#reel").hidden = false;
+  numberSections();
   // держим два видео синхронно
   new IntersectionObserver(([e]) => { if (e.isIntersecting) { before.currentTime = after.currentTime; before.play().catch(() => {}); after.play().catch(() => {}); } else { before.pause(); after.pause(); } }, { threshold: 0.3 }).observe(frame);
   setInterval(() => { if (!after.paused && Math.abs(before.currentTime - after.currentTime) > 0.08) before.currentTime = after.currentTime; }, 500);
@@ -371,7 +350,7 @@ $("#reelPlay").addEventListener("click", () => {
 let lyr = null, lyrTouched = false, lyrStyle = "accent";
 async function playLyrics() {
   if (!lyr) return;
-  await document.fonts.load('800 120px "Unbounded"', "AЯ").catch(() => {});
+  await document.fonts.load('800 120px "Inter"', "AЯ").catch(() => {});
   lyr.play($("#lyrInput").value || UI[lang].lyr, lyrStyle);
 }
 (async () => {

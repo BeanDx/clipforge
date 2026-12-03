@@ -1,4 +1,4 @@
-// 3D-кузница в герое: логотип clipforge объёмом (жёлтая рамка-куб и светящееся бирюзовое ядро),
+// 3D-кузница в герое: логотип clipforge объёмом (фиолетовая рамка-куб и светящееся мятное ядро),
 // вокруг вращается кольцо экранов со скриншотами приложения, из ядра летят искры.
 // Мышь наклоняет сцену, прокрутка отводит камеру. Вне экрана и в фоновой вкладке рендер стоит.
 import * as THREE from "three";
@@ -7,7 +7,8 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
-const YELLOW = 0xf5c518, TEAL = 0x2ee6c0;
+// цвета темы Lumen: фиолетовый акцент и мятное ядро
+const ACC = 0x9d8cff, MINT = 0x6ee7c8;
 const SHOTS = ["demo", "moments", "studio-effects", "gallery", "studio-sound", "overlay", "studio-camera", "settings", "card"];
 
 export function startScene(canvas, { lang = "ru" } = {}) {
@@ -19,22 +20,22 @@ export function startScene(canvas, { lang = "ru" } = {}) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x07090d, 0.045);
+  scene.fog = new THREE.FogExp2(0x08080c, 0.045);
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
 
   // всё, что двигается вместе, — в одной группе; справа от текста на десктопе, по центру сверху на телефоне
   const rig = new THREE.Group();
   scene.add(rig);
 
-  scene.add(new THREE.AmbientLight(0x8899aa, 0.5));
-  const key = new THREE.PointLight(TEAL, 40, 20); key.position.set(0, 0, 0); rig.add(key);
-  const rim = new THREE.DirectionalLight(YELLOW, 1.6); rim.position.set(-4, 5, 3); scene.add(rim);
+  scene.add(new THREE.AmbientLight(0x9a94c8, 0.5));
+  const key = new THREE.PointLight(MINT, 40, 20); key.position.set(0, 0, 0); rig.add(key);
+  const rim = new THREE.DirectionalLight(ACC, 1.6); rim.position.set(-4, 5, 3); scene.add(rim);
 
   // --- логотип: рамка из 12 брусков ---
   const logo = new THREE.Group();
   rig.add(logo);
   const S = 1.5, T = 0.16;
-  const frameMat = new THREE.MeshStandardMaterial({ color: YELLOW, emissive: YELLOW, emissiveIntensity: 0.55, metalness: 0.6, roughness: 0.3 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: ACC, emissive: ACC, emissiveIntensity: 0.55, metalness: 0.6, roughness: 0.3 });
   const edge = (sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), frameMat); m.position.set(x, y, z); logo.add(m); };
   for (const a of [-S, S]) for (const b of [-S, S]) {
     edge(2 * S + T, T, T, 0, a, b);
@@ -42,9 +43,9 @@ export function startScene(canvas, { lang = "ru" } = {}) {
     edge(T, T, 2 * S + T, a, b, 0);
   }
   // ядро
-  const core = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.05, 1.05), new THREE.MeshStandardMaterial({ color: TEAL, emissive: TEAL, emissiveIntensity: 2.2, roughness: 0.2 }));
+  const core = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.05, 1.05), new THREE.MeshStandardMaterial({ color: MINT, emissive: MINT, emissiveIntensity: 2.2, roughness: 0.2 }));
   logo.add(core);
-  const shell = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 1.5), new THREE.MeshBasicMaterial({ color: TEAL, wireframe: true, transparent: true, opacity: 0.18 }));
+  const shell = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 1.5), new THREE.MeshBasicMaterial({ color: MINT, wireframe: true, transparent: true, opacity: 0.18 }));
   logo.add(shell);
 
   // --- кольцо экранов ---
@@ -56,7 +57,7 @@ export function startScene(canvas, { lang = "ru" } = {}) {
     const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, side: THREE.DoubleSide, fog: true });
     const g = new THREE.Group();
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
-    const border = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(W * 1.03, H * 1.05)), new THREE.LineBasicMaterial({ color: i % 3 === 0 ? YELLOW : 0x2c3a4b }));
+    const border = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(W * 1.03, H * 1.05)), new THREE.LineBasicMaterial({ color: i % 3 === 0 ? ACC : 0x30303c }));
     g.add(plane, border);
     const a = (i / SHOTS.length) * Math.PI * 2;
     g.position.set(Math.cos(a) * R, Math.sin(a * 2) * 0.35, Math.sin(a) * R);
@@ -92,14 +93,14 @@ export function startScene(canvas, { lang = "ru" } = {}) {
   // --- искры ---
   const N = small ? 260 : 600;
   const pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), col = new Float32Array(N * 3), life = new Float32Array(N);
-  const cY = new THREE.Color(YELLOW), cT = new THREE.Color(TEAL);
+  const cA = new THREE.Color(ACC), cM = new THREE.Color(MINT);
   const spawn = (i, init) => {
     const a = Math.random() * Math.PI * 2, r = Math.random() * 0.6;
     pos[i * 3] = Math.cos(a) * r; pos[i * 3 + 1] = (Math.random() - 0.5) * 0.6; pos[i * 3 + 2] = Math.sin(a) * r;
     const sp = 0.6 + Math.random() * 1.8;
     vel[i * 3] = Math.cos(a) * sp * 0.8; vel[i * 3 + 1] = 1 + Math.random() * 2.2; vel[i * 3 + 2] = Math.sin(a) * sp * 0.8;
     life[i] = init ? Math.random() * 3 : 0;
-    const c = Math.random() < 0.7 ? cY : cT;
+    const c = Math.random() < 0.7 ? cA : cM;
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   };
   for (let i = 0; i < N; i++) spawn(i, true);
@@ -117,7 +118,7 @@ export function startScene(canvas, { lang = "ru" } = {}) {
   rig.add(sparks);
 
   // пол-сетка
-  const grid = new THREE.GridHelper(60, 60, 0x1c2430, 0x141b24);
+  const grid = new THREE.GridHelper(60, 60, 0x24223a, 0x15141f);
   grid.position.y = -3.4;
   grid.material.transparent = true; grid.material.opacity = 0.55;
   scene.add(grid);

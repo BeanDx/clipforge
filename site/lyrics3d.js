@@ -3,7 +3,7 @@
 // Стили — упрощённые версии из приложения: акцент (одно слово крупно и цветом), неон, чистый.
 import * as THREE from "three";
 
-const FONT = '800 120px "Unbounded", "Segoe UI", sans-serif';
+const FONT = '800 120px "Inter", "Segoe UI", sans-serif';
 
 export function startLyrics(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
