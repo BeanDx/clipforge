@@ -48,6 +48,7 @@ export function buildEn(html) {
   need(`<link rel="canonical" href="${BASE}">`, `<link rel="canonical" href="${BASE}en/">`);
   need('href="style.css"', 'href="../style.css"');
   need('src="main.js"', 'src="../main.js"');
+  need('src="demo.mp4" poster="media/demo.jpg"', 'src="../demo.mp4" poster="../media/demo.jpg"');
   need('href="en/" hreflang="en" aria-label="English version"', 'href="../" hreflang="ru" aria-label="Русская версия"');
   // заглушка до ответа GitHub и русские комментарии разметки
   html = html.replaceAll(">последний релиз<", `>${UI.en.latest}<`).replace(/\n?[ \t]*<!--[\s\S]*?-->/g, "");

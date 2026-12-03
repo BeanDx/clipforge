@@ -73,7 +73,8 @@
   </script>
 </head>
 <body>
-  <div class="hazard" aria-hidden="true"></div>
+  <div class="progress" aria-hidden="true"><i id="progress"></i></div>
+  <div class="glow" id="glow" aria-hidden="true"></div>
 
   <header class="nav" id="nav">
     <a class="logo" href="#top" aria-label="clipforge">
@@ -131,6 +132,19 @@
         <span>ACE</span><span>CLUTCH 1v4</span><span>NO-SCOPE</span><span>WALLBANG</span><span>THROUGH SMOKE</span><span>NINJA DEFUSE</span><span>3K IN 2.1 S</span><span>COLLATERAL</span><span>JUMPSHOT</span><span>45 M</span><span>ECO</span><span>LEGENDARY</span>
       </div>
     </div>
+
+    <!-- ролик из программы (docs/demo.mp4, деплой и serve.mjs кладут его в корень) -->
+    <section class="sec film" id="film">
+      <header class="sec__head reveal">
+        <span class="sec__num mono">01</span>
+        <h2 data-i18n="fm.title">Как это выглядит вживую</h2>
+        <p data-i18n="fm.sub">Записано прямо в программе: матч с FACEIT, карточка игрока, весь матч на карте, 3D-превью, рендер и готовые хайлайты. Скучные места ускорены.</p>
+      </header>
+      <div class="film__frame reveal">
+        <video id="filmVideo" src="demo.mp4" poster="media/demo.jpg" muted loop playsinline controls preload="metadata"></video>
+        <button type="button" class="film__sound" id="filmSound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><span data-i18n="fm.sound">включить звук</span></button>
+      </div>
+    </section>
 
     <!-- шторка «до / после»: появляется, если есть media/before.mp4 и media/after.mp4 (site/make-media.mjs) -->
     <section class="sec reel" id="reel" hidden>
@@ -262,6 +276,56 @@
           </div>
           <div class="scorer__tags mono" id="scoreTags"></div>
           <p class="scorer__note dim" id="scoreNote"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- калькулятор рендера: формулы места на диске и битрейта — как в приложении (preflight.rs, HighlightRenderer.jsx) -->
+    <section class="sec calc" id="calc">
+      <header class="sec__head reveal">
+        <span class="sec__num mono">04</span>
+        <h2 data-i18n="cc.title">Сколько ждать рендер</h2>
+        <p data-i18n="cc.sub">Выбери видеокарту и настройки клипа: посчитаем примерное время и сколько места займёт видео.</p>
+      </header>
+      <div class="calc__box reveal">
+        <div class="calc__controls">
+          <label class="calc__field"><span class="mono" data-i18n="cc.gpu">видеокарта</span><select id="ccGpu"></select></label>
+          <div class="ctl">
+            <label class="mono" for="ccLen"><span data-i18n="cc.len">длина хайлайтов</span> <b id="ccLenV">60 с</b></label>
+            <input type="range" id="ccLen" min="10" max="300" step="5" value="60">
+          </div>
+          <div class="ctl">
+            <span class="mono ctl__lbl" data-i18n="cc.res">разрешение</span>
+            <div class="seg" id="ccRes"><button type="button" data-v="720">720p</button><button type="button" class="on" data-v="1080">1080p</button><button type="button" data-v="1440">1440p</button><button type="button" data-v="2160">4K</button></div>
+          </div>
+          <div class="ctl">
+            <span class="mono ctl__lbl" data-i18n="cc.fps">кадров в секунду</span>
+            <div class="seg" id="ccFps"><button type="button" data-v="30">30</button><button type="button" class="on" data-v="60">60</button></div>
+          </div>
+          <div class="ctl">
+            <span class="mono ctl__lbl" data-i18n="cc.fx">эффекты</span>
+            <div class="toggles" id="ccFx">
+              <button type="button" data-k="slowmo" class="on">◷ slow-mo</button>
+              <button type="button" data-k="blur">≋ <span data-i18n="cc.blur">моушен-блюр</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="calc__out">
+          <span class="mono calc__lbl" data-i18n="cc.time">примерное время рендера</span>
+          <b class="calc__time" id="ccTime">—</b>
+          <span class="calc__range mono" id="ccRange"></span>
+          <div class="calc__bar" id="ccBar"><i class="b-rec"></i><i class="b-edit"></i><i class="b-boot"></i></div>
+          <ul class="calc__legend mono">
+            <li><i class="b-rec"></i><span data-i18n="cc.rec">запись в игре</span> <b id="ccRec"></b></li>
+            <li><i class="b-edit"></i><span data-i18n="cc.edit">сборка эдита</span> <b id="ccEdit"></b></li>
+            <li><i class="b-boot"></i><span data-i18n="cc.boot">запуск CS2 и демки</span> <b id="ccBoot"></b></li>
+          </ul>
+          <div class="calc__stats">
+            <div><span class="mono" data-i18n="cc.file">готовый файл</span><b id="ccSize">—</b></div>
+            <div><span class="mono" data-i18n="cc.disk">временно на диске</span><b id="ccDisk">—</b></div>
+            <div><span class="mono" data-i18n="cc.frames">кадров запишет игра</span><b id="ccFrames">—</b></div>
+          </div>
+          <p class="calc__note dim" data-i18n="cc.note">Оценка: точное время зависит от карты, процессора, диска и эффектов. Пока идёт запись, можно свернуть игру.</p>
         </div>
       </div>
     </section>
@@ -399,7 +463,8 @@
     <!-- скачать -->
     <section class="sec dl" id="download">
       <div class="dl__box reveal">
-        <i class="stage__corner"></i>
+        <!-- 3D-гранаты и патроны вокруг кнопки (props3d.js) -->
+        <canvas class="dl__props" id="props" aria-hidden="true"></canvas>
         <div class="dl__mark" aria-hidden="true"><i class="logo__mark logo__mark--big"></i></div>
         <h2 data-i18n="dl.title">Забирай, это бесплатно</h2>
         <p class="dl__meta mono"><span class="js-ver">—</span> · <span class="js-date">—</span> · <span class="js-size">—</span></p>

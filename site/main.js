@@ -3,6 +3,7 @@
 import { CONFIG } from "./config.js";
 import { buildMoments, tierOf } from "./moments.js";
 import { EN, UI } from "./i18n.js";
+import "./tools.js"; // калькулятор рендера
 // корень сайта: страница /en/ лежит уровнем ниже, а файлы — общие
 const ROOT = new URL(".", import.meta.url).href;
 
@@ -73,7 +74,51 @@ $("#lang").addEventListener("click", (e) => {
     document.documentElement.classList.add("no-webgl");
   }
 })();
-$$(".js-dl").forEach((a) => a.addEventListener("pointerenter", () => scene?.hit()));
+// 3D-предметы в блоке «Скачать»: грузятся, только когда блок близко
+let props = null;
+{
+  const canvas = $("#props");
+  const io3 = new IntersectionObserver(async ([e]) => {
+    if (!e.isIntersecting) return;
+    io3.disconnect();
+    try {
+      if (!document.createElement("canvas").getContext("webgl2")) throw new Error("no webgl2");
+      const { startProps } = await import("./props3d.js");
+      props = startProps(canvas);
+      canvas.classList.add("is-on");
+    } catch (err) { console.warn("3D props off:", err); }
+  }, { rootMargin: "600px" });
+  io3.observe(canvas);
+}
+$$(".js-dl").forEach((a) => a.addEventListener("pointerenter", () => { scene?.hit(); props?.hit(); }));
+
+// ---------- эффекты: полоса прокрутки, подсветка за курсором, «магнитные» кнопки ----------
+{
+  const bar = $("#progress");
+  const onScroll = () => { bar.style.transform = `scaleX(${scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight)})`; };
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+  const fine = matchMedia("(hover: hover) and (pointer: fine)").matches && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (fine) {
+    const glow = $("#glow");
+    let gx = innerWidth / 2, gy = innerHeight / 3, tx = gx, ty = gy, raf = 0;
+    const move = () => {
+      gx += (tx - gx) * 0.18; gy += (ty - gy) * 0.18;
+      glow.style.transform = `translate(${gx}px, ${gy}px)`;
+      raf = Math.abs(tx - gx) + Math.abs(ty - gy) > 0.5 ? requestAnimationFrame(move) : 0;
+    };
+    addEventListener("pointermove", (e) => { tx = e.clientX; ty = e.clientY; glow.classList.add("on"); raf ||= requestAnimationFrame(move); }, { passive: true });
+    document.addEventListener("pointerleave", () => glow.classList.remove("on"));
+    // кнопки чуть тянутся за курсором
+    $$(".btn, .gh, .film__sound").forEach((b) => {
+      b.addEventListener("pointermove", (e) => {
+        const r = b.getBoundingClientRect();
+        b.style.translate = `${(e.clientX - r.left - r.width / 2) * 0.18}px ${(e.clientY - r.top - r.height / 2) * 0.28}px`;
+      });
+      b.addEventListener("pointerleave", () => { b.style.translate = ""; });
+    });
+  }
+}
 
 // ---------- появление при прокрутке ----------
 const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("is-in"); io.unobserve(e.target); } }), { threshold: 0.12 });
@@ -305,6 +350,22 @@ function renderNews() {
 function numberSections() {
   let n = 0;
   $$("main .sec").forEach((s) => { const el = $(".sec__num", s); if (el && !s.hidden) el.textContent = String(++n).padStart(2, "0"); });
+}
+
+// ---------- ролик из программы: без звука играет сам, пока на экране; звук — по кнопке ----------
+{
+  const v = $("#filmVideo"), btn = $("#filmSound");
+  v.addEventListener("error", () => { $("#film").hidden = true; numberSections(); }, { once: true });
+  let auto = false;
+  new IntersectionObserver(([e]) => {
+    if (e.isIntersecting) { if (!v.dataset.paused) v.play().catch(() => {}); }
+    else if (!v.paused) { auto = true; v.pause(); }
+  }, { threshold: 0.4 }).observe(v);
+  // пауза руками — дальше сами не включаем
+  v.addEventListener("pause", () => { if (!auto) v.dataset.paused = "1"; auto = false; });
+  v.addEventListener("play", () => { delete v.dataset.paused; });
+  v.addEventListener("volumechange", () => { btn.hidden = !v.muted; });
+  btn.addEventListener("click", () => { v.muted = false; v.currentTime = 0; v.play().catch(() => {}); });
 }
 
 // ---------- шторка «до / после» ----------

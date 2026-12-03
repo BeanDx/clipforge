@@ -1,6 +1,6 @@
 // Локальный просмотр лендинга: node site/serve.mjs → http://localhost:4321
 // Раскладывает файлы так же, как деплой (.github/workflows/pages.yml): site/* в корень,
-// docs/screenshots/* → /shots/, docs/banner.webp → /banner.webp.
+// docs/screenshots/* → /shots/, docs/banner.webp и docs/demo.mp4 → в корень.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, dirname } from "node:path";
@@ -17,7 +17,7 @@ createServer(async (req, res) => {
   if (p.endsWith("/")) p += "index.html";
   const safe = normalize(p).replace(/^([\\/]*\.\.)+/, "");
   const file = safe.startsWith(`${join("/", "shots")}`) || safe.startsWith("/shots") ? join(DOCS, "screenshots", safe.replace(/^[\\/]shots/, ""))
-    : /^[\\/]banner\.webp$/.test(safe) ? join(DOCS, "banner.webp")
+    : /^[\\/](banner\.webp|demo\.mp4)$/.test(safe) ? join(DOCS, safe.slice(1))
     : join(SITE, safe);
   try {
     // английская страница собирается из русской на лету, как при деплое (build-en.mjs)
