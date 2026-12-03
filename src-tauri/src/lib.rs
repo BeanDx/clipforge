@@ -3,6 +3,7 @@ mod lobby;
 mod ice;
 mod voice;
 mod friends;
+mod crash;
 mod display;
 mod ffmpeg;
 mod fps;

@@ -1209,6 +1209,23 @@ pub fn cancel_render() {
 }
 
 // Файлы take-папки не менялись 5 проверок подряд (~5 с) — HLAE дописал запись
+// В take-папке нет видео (или пустой файл): кодировщик записи не запустился, пишется только звук
+fn video_missing(d: &Path) -> bool {
+    fs::metadata(d.join("video.mp4")).map_or(true, |m| m.len() < 16 * 1024)
+}
+
+// Что сказать, когда видео не записалось. enc_err — причина из лога ffmpeg записи (crash.rs)
+fn no_video_msg(j: &Job, enc_err: Option<String>) -> String {
+    let enc = j.gpu_encoder.as_deref().unwrap_or("libx264");
+    let why = enc_err.unwrap_or_else(|| format!("кодировщик {enc} внутри игры не запустился"));
+    let fix = if j.gpu_encoder.is_some() {
+        "Поставь 60 fps готового видео или плавность поменьше, выключи Мега-качество и Cinematic RTX. Не поможет — выключи «Кодировать на GPU»: запись пойдёт на процессоре, медленнее, но без видеопамяти"
+    } else {
+        "Поставь 60 fps готового видео или плавность поменьше и переустанови HLAE в «Настройках»"
+    };
+    format!("Видео не записалось, только звук: {why}. {fix}")
+}
+
 fn settled(d: &Path, sizes: &mut HashMap<PathBuf, (u64, u32)>) -> bool {
     let size: u64 = ["video.mp4", "audio.wav"].iter()
         .filter_map(|f| fs::metadata(d.join(f)).ok()).map(|m| m.len()).sum();
@@ -1543,6 +1560,8 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
         }
     }
 
+    // с этого момента ищем вылет CS2 в журнале Windows (crash.rs)
+    let render_started = std::time::SystemTime::now();
     thread::spawn(move || {
         // при пересборке игра не нужна: take-папки уже лежат во временной папке
         let mut child = if reuse { None } else {
@@ -1551,6 +1570,9 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
             if let Some(rs) = &reshade_dll {
                 cmd.arg("-hookDllPath").arg(rs).env("RESHADE_BASE_PATH_OVERRIDE", crate::reshade::own_dir());
             }
+            // ffmpeg записи (его запускает HLAE внутри игры) пишет лог в папку записи — по нему видно,
+            // почему кодировщик не запустился (crash.rs)
+            if let Some(r) = crate::crash::ffreport(&work) { cmd.env("FFREPORT", r); }
             match cmd.arg("-programPath").arg(&job.cs2).arg("-cmdLine").arg(&cmdline).spawn() {
                 Ok(c) => Some(c),
                 Err(_) => {
@@ -1581,6 +1603,10 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
         // прогресс: 70% — запись (по меткам тиков из console.log), 30% — склейка (по ffmpeg)
         let emit = |rec: f64, enc: f64| { let _ = app.emit("render-progress", ((0.7 * rec + 0.3 * enc) * 100.0) as f32); };
         let mut rec = 0.0;
+        // запись без видео: какая take-папка и с какого момента (см. проверку в цикле)
+        let mut no_video: Option<(PathBuf, Instant)> = None;
+        // хоть одна обработанная запись была без видео
+        let mut had_no_video = false;
         let mut iter = 0u32;
         let mut game = true;
         // Подсказка поверх игры — в своём потоке: основной цикл подолгу занят склейкой клипов,
@@ -1634,6 +1660,32 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
             if reuse { rec = 1.0; }
 
             let dirs = takes(&work);
+            // Звук пишется, а видео нет — кодировщик внутри игры не запустился. Ждать конца бессмысленно:
+            // так пройдут все клипы, и в конце не будет ни одного видео (а игра часто ещё и падает)
+            if running {
+                let stuck = dirs.iter().find(|d| !handled.contains(*d) && video_missing(d)
+                    && fs::metadata(d.join("audio.wav")).is_ok_and(|m| m.len() > 512 * 1024));
+                match stuck {
+                    None => no_video = None,
+                    Some(d) if no_video.as_ref().is_none_or(|(p, _)| p != d) => no_video = Some((d.clone(), Instant::now())),
+                    Some(_) if no_video.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(10)) => {
+                        if let Some(c) = child.as_mut() { let _ = c.kill(); }
+                        ov_stop.store(true, Ordering::SeqCst);
+                        kill_cs2(); crate::reshade::restore_video(); crate::display::restore();
+                        let msg = no_video_msg(&job, crate::crash::encoder_error(&work));
+                        crate::crash::remove_fflogs(&work);
+                        crate::toast::note(&app, crate::toast::ToastNote {
+                            tag: "clipforge · вылет CS2".into(),
+                            title: "Видео не записалось, только звук".into(),
+                            sub: "Рендер остановлен · подробнее в программе".into(),
+                            action: "home".into(),
+                        });
+                        let _ = app.emit("render-error", msg);
+                        return;
+                    }
+                    Some(_) => {}
+                }
+            }
             let tail = log_tail(&console_log).unwrap_or_default();
             rec = if recording_finished(&tail, total) { 1.0 }
                 else { f64::max(rec, recorded_fraction(&job.clips, last_progress_tick(&tail), dirs.len())) };
@@ -1646,6 +1698,7 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
                 let ready = pos + 1 < dirs.len() || !running || (i + 1 >= total && settled(d, &mut sizes));
                 if !ready { continue; }
                 handled.insert(d.clone());
+                had_no_video |= video_missing(d);
                 let clip = job.clips.get(i).cloned().unwrap_or_else(|| Clip {
                     account_id: 0, name: String::new(), round: 0, start: 0, end: 0, slot: 1,
                     kill_ticks: vec![], hits: vec![], drops: vec![], music_start: None, cine: None, hs_ticks: vec![], music_fade_in: None, music_fade_out: None, night: false, clean: false, demo: None, group: None, voice: None, tail: None,
@@ -1713,6 +1766,9 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
         ov_stop.store(true, Ordering::SeqCst);
         // игра закрыта — настройки видео, которые меняла запись Cinematic (MSAA), возвращаются
         if !reuse { kill_cs2(); crate::reshade::restore_video(); crate::display::restore(); }
+        // ошибка кодировщика записи (если была) — до уборки временной папки
+        let no_video_err = had_no_video.then(|| no_video_msg(&job, crate::crash::encoder_error(&work)));
+        crate::crash::remove_fflogs(&work);
         // Копия демки со скинами (игра закрыта — файл уже не занят)
         let _ = fs::remove_file(work.join("skins.dem"));
         // Удаляются только если опустели (remove_dir не трогает непустые папки)
@@ -1722,21 +1778,46 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
         // Тогда последний записанный клип оборван, а следующие не записаны вовсе — молча склеивать
         // это в «готово» нельзя (так было: reel из 2 клипов вместо 8 без единого слова).
         let crashed = !reuse && !recording_finished(&log_tail(&console_log).unwrap_or_default(), total);
+        // причина из журнала Windows: какой модуль упал или сброс драйвера видеокарты
+        let why = if crashed { crate::crash::reason(render_started, Path::new(&job.cs2)) } else { None };
+        let at = handled.len().clamp(1, total);
         let crash_msg = crashed.then(|| {
-            let at = handled.len().clamp(1, total);
-            format!("CS2 закрылась посреди записи на клипе {at} из {total}: он оборван, {} не записаны. Запусти рендер для оставшихся клипов ещё раз", total - at)
+            let mut m = format!("CS2 закрылась посреди записи на клипе {at} из {total}: он оборван, {} не записаны.", total - at);
+            if let Some(w) = &why { m += &format!(" Причина: {}.", w.full.trim_end_matches('.')); }
+            m + " Запусти рендер для оставшихся клипов ещё раз"
         });
+        // уведомление в углу экрана: игра закрылась, а ты мог в это время быть в другом окне
+        let crash_toast = |title: String| {
+            crate::toast::note(&app, crate::toast::ToastNote {
+                tag: "clipforge · вылет CS2".into(),
+                title,
+                sub: why.as_ref().map_or_else(|| "Windows причину не записала: игру могли закрыть вручную".into(), |w| format!("{} · подробнее в программе", w.short)),
+                action: "home".into(),
+            });
+        };
         // эдит без части кусков собирать бессмысленно
         if let (Some(msg), true) = (&crash_msg, job.parts_dir.is_some()) {
             let _ = app.emit("render-error", msg.clone());
+            crash_toast(format!("CS2 вылетела на клипе {at} из {total}"));
             return;
         }
         if made == 0 {
             let _ = app.emit("render-error", if handled.is_empty() {
-                format!("запись не началась: в игре нужно нажать {}, когда демка загрузится", job.start_key.to_uppercase())
+                match &why {
+                    // игра упала до первой записи — дело не в F10
+                    Some(w) => format!("CS2 вылетела до начала записи. Причина: {}", w.full),
+                    None => format!("запись не началась: в игре нужно нажать {}, когда демка загрузится", job.start_key.to_uppercase()),
+                }
+            } else if let Some(msg) = &no_video_err {
+                msg.clone()
+            } else if let Some(msg) = &crash_msg {
+                msg.clone()
             } else {
                 format!("не удалось собрать клипы, сырая запись осталась в {}", work.display())
             });
+            if crashed && (why.is_some() || !handled.is_empty()) {
+                crash_toast(if handled.is_empty() { "CS2 вылетела до начала записи".into() } else { format!("CS2 вылетела на клипе {at} из {total}") });
+            }
             return;
         }
         // несколько клипов — один ролик: «2026-11-01 17-36-17 reel 3 clips.mp4». Отдельные клипы
@@ -1812,8 +1893,13 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
                 job.width * ULTRA_SS
             ));
         }
-        // уведомление в углу экрана: ты мог свернуть игру и уйти — клипы готовы
-        crate::toast::show(&app, crate::toast::ToastData { clips: done_clips, hlae: job.hlae.clone(), out: job.out.clone(), note: None });
+        // уведомление в углу экрана: ты мог свернуть игру и уйти — клипы готовы. После вылета —
+        // не «готово», а что случилось (записанные до вылета клипы всё равно лежат в папке)
+        if crashed {
+            crash_toast(format!("CS2 вылетела на клипе {at} из {total} · готово клипов: {made}"));
+        } else {
+            crate::toast::show(&app, crate::toast::ToastData { clips: done_clips, hlae: job.hlae.clone(), out: job.out.clone(), note: None });
+        }
     });
     Ok(())
 }

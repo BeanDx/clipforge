@@ -104,23 +104,48 @@ fn on_battery() -> bool {
 struct Gpu {
     name: String,
     date: String, // yyyy-MM-dd
+    // видеопамять в байтах; None — драйвер не сообщил (бывает у встроенных)
+    vram: Option<u64>,
 }
 
-// Видеокарты и даты драйверов. PowerShell запускается ~секунду, поэтому один раз за запуск программы.
+// Видеопамять берём из реестра (HardwareInformation.qwMemorySize): AdapterRAM у Win32_VideoController
+// 32-битный и больше 4 ГБ не показывает.
+const GPU_QUERY: &str = "$m=@{}; Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue; if ($p.DriverDesc -and $p.'HardwareInformation.qwMemorySize') { $m[$p.DriverDesc] = $p.'HardwareInformation.qwMemorySize' } }; \
+Get-CimInstance Win32_VideoController | ForEach-Object { \"$($_.Name)|$(if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') })|$($m[$_.Name])\" }";
+
+fn parse_gpu(line: &str) -> Option<Gpu> {
+    let mut it = line.trim().splitn(3, '|');
+    let name = it.next()?.trim().to_string();
+    let date = it.next()?.trim().to_string();
+    let vram = it.next().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&v| v > 0);
+    (!name.is_empty()).then_some(Gpu { name, date, vram })
+}
+
+// Видеокарты, даты драйверов и видеопамять. PowerShell запускается ~секунду, поэтому один раз за запуск программы.
 fn gpus() -> &'static Vec<Gpu> {
     static GPUS: OnceLock<Vec<Gpu>> = OnceLock::new();
     GPUS.get_or_init(|| {
         let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command",
-            "Get-CimInstance Win32_VideoController | ForEach-Object { \"$($_.Name)|$(if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') })\" }"]);
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", GPU_QUERY]);
         no_window(&mut cmd);
         let Ok(out) = cmd.output() else { return vec![] };
-        String::from_utf8_lossy(&out.stdout).lines()
-            .filter_map(|l| l.trim().split_once('|'))
-            .map(|(n, d)| Gpu { name: n.trim().to_string(), date: d.trim().to_string() })
-            .filter(|g| !g.name.is_empty())
-            .collect()
+        String::from_utf8_lossy(&out.stdout).lines().filter_map(parse_gpu).collect()
     })
+}
+
+// Запись чаще этого (или «Мега-качество» — кадр вчетверо больше) на видеокарте меньше LOW_VRAM_GB
+// уже рискованна: CS2, HLAE и кодировщик делят память, и игра молча вылетает в начале клипа
+// (так было на RTX 3050 Laptop 4 ГБ: 240 fps × плавность 3 = 720 к/с)
+const HEAVY_REC_FPS: u32 = 360;
+const LOW_VRAM_GB: f64 = 6.0;
+
+// Самая «большая» видеокарта (игра идёт на дискретной) и её память, если она мала для такой записи
+fn low_vram(gpus: &[Gpu], rec_fps: u32, ultra: bool) -> Option<(String, f64)> {
+    if rec_fps <= HEAVY_REC_FPS && !ultra { return None; }
+    let g = gpus.iter().filter(|g| g.vram.is_some()).max_by_key(|g| g.vram)?;
+    let gb = g.vram? as f64 / GB;
+    // 4 ГБ карты драйвер показывает как 3.9–4.0
+    (gb < LOW_VRAM_GB - 0.5).then(|| (g.name.clone(), gb))
 }
 
 // Названия видеокарт (для подсказки «Мега-качества»: где включить VSR / DSR)
@@ -194,6 +219,14 @@ fn run(p: &Plan) -> Vec<Issue> {
     }
     if recording {
         check_gpus(&mut v);
+        if let Some((name, mem)) = low_vram(gpus(), p.rec_fps, p.ultra) {
+            let text = if p.ultra {
+                "У {0} всего {1} ГБ видеопамяти, а запись пойдёт в {2} кадров/с в двойном разрешении. CS2 может молча вылететь в начале клипа. Выключи Мега-качество и Cinematic RTX, поставь 60 fps готового видео или плавность поменьше"
+            } else {
+                "У {0} всего {1} ГБ видеопамяти, а запись пойдёт в {2} кадров/с. CS2 может молча вылететь в начале клипа. Поставь 60 fps готового видео или плавность поменьше, выключи Cinematic RTX"
+            };
+            v.push(issue("warn", text, vec![name, format!("{mem:.0}"), p.rec_fps.to_string()]));
+        }
         if p.ultra && !crate::display::can_fit(p.width, p.height) {
             v.push(issue("warn", "Для Мега-качества нужен экран больше {0}x{1}, а таких режимов нет. Включи AMD VSR (Adrenalin → шестеренка → Display → Virtual Super Resolution) или NVIDIA DSR - иначе клипы запишутся в обычном разрешении", vec![p.width.to_string(), p.height.to_string()]));
         }
@@ -224,4 +257,49 @@ pub async fn system_info(out: String) -> SystemInfo {
         free_gb: free_bytes(Path::new(&out)).map(|f| gb(f as f64)),
         battery: on_battery(),
     }).await.unwrap_or(SystemInfo { gpus: vec![], free_gb: None, battery: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const G: u64 = 1024 * 1024 * 1024;
+
+    fn gpu(name: &str, vram: Option<u64>) -> Gpu {
+        Gpu { name: name.into(), date: "2025-01-01".into(), vram }
+    }
+
+    #[test]
+    fn parses_gpu_lines() {
+        let g = parse_gpu("NVIDIA GeForce RTX 3050 Laptop GPU|2025-03-10|4294967296").unwrap();
+        assert_eq!((g.name.as_str(), g.date.as_str(), g.vram), ("NVIDIA GeForce RTX 3050 Laptop GPU", "2025-03-10", Some(4 * G)));
+        // у встроенной памяти в реестре может не быть
+        assert_eq!(parse_gpu("Intel(R) UHD Graphics|2022-05-01|").unwrap().vram, None);
+        assert!(parse_gpu("|2022-05-01|").is_none());
+    }
+
+    #[test]
+    fn warns_on_heavy_recording_with_little_vram() {
+        let laptop = [gpu("Intel(R) UHD Graphics", None), gpu("NVIDIA GeForce RTX 3050 Laptop GPU", Some(4 * G))];
+        // 240 fps × плавность 3
+        let (name, gb) = low_vram(&laptop, 720, false).unwrap();
+        assert_eq!(name, "NVIDIA GeForce RTX 3050 Laptop GPU");
+        assert_eq!(format!("{gb:.0}"), "4");
+        // 60 × 3 и 120 × 3 — обычная запись, молчим
+        assert!(low_vram(&laptop, 360, false).is_none());
+        // Мега-качество тяжёлое при любой частоте
+        assert!(low_vram(&laptop, 180, true).is_some());
+        // большой карте — без предупреждения; без данных о памяти — тоже
+        assert!(low_vram(&[gpu("AMD Radeon RX 9070 GRE", Some(12 * G))], 960, true).is_none());
+        assert!(low_vram(&[gpu("NVIDIA GeForce RTX 3050", None)], 960, true).is_none());
+        // 6 ГБ — уже нормально
+        assert!(low_vram(&[gpu("NVIDIA GeForce RTX 3060 Laptop GPU", Some(6 * G))], 720, false).is_none());
+    }
+
+    // только чтение: что видно на этом компьютере (cargo test -- --ignored --nocapture)
+    #[test]
+    #[ignore]
+    fn show_gpus_here() {
+        for g in gpus() { println!("{} | {} | {:?}", g.name, g.date, g.vram.map(|v| v as f64 / GB)); }
+    }
 }
