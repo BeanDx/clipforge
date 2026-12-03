@@ -76,10 +76,51 @@ function Crosshair({ code }) {
 
 const SECTIONS = [["players", "Игроки"], ["facts", "Факты"], ["chat", "Чат"], ["server", "Сервер"]];
 
-export function MatchDossier({ info, busy, playerId, faceit, faceitErr, faceitKey, Hint, onPick, clipCount, onCard }) {
+// Заготовка досье, пока матч разбирается: та же раскладка серыми плашками с бегущим отблеском,
+// чтобы готовое досье проявилось на её месте, а не выскочило из пустоты
+// map — карта, если она уже известна (архив): тогда шапка сразу с её именем и цветом
+function DossierSkeleton({ map }) {
+  return (
+    <div className={`dz dz-skel ${map ? "has-map" : ""}`} style={map ? { "--map": mapTint(map) } : undefined} aria-busy="true" aria-label={tr("Разбираю матч по тикам...")}>
+      <div className="dz-hero">
+        <div className="dz-map">
+          {map ? <><span className="mono dim">{map}</span><b>{mapName(map)}</b></> : <>
+            <i className="sk-line" style={{ width: 70 }} />
+            <i className="sk-line sk-line--big" style={{ width: 190 }} />
+          </>}
+          <span className="mono dim dz-skel__note"><i className="dz-skel__dot" />{tr("Разбираю матч по тикам...")}</span>
+        </div>
+        <div className="dz-score">
+          {[0, 1].map((k) => (
+            <div key={k} className="dz-team">
+              <i className="sk-line" style={{ width: 90 }} />
+              <i className="sk-line" style={{ width: 110 }} />
+              <i className="sk-line sk-line--score" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="dz-tabs">
+        {[56, 50, 40, 56].map((w, k) => <span key={k} className="dz-skel__tab"><i className="sk-line" style={{ width: w }} /></span>)}
+      </div>
+      <div className="dz-skel__rows">
+        {Array.from({ length: 10 }, (_, k) => (
+          <div key={k} className="dz-skel__row" style={{ "--i": k }}>
+            <i className="sk-line sk-line--dot" />
+            <i className="sk-line" style={{ width: 90 + ((k * 37) % 60) }} />
+            {[64, 30, 34, 34, 40, 40, 36, 44, 40, 28].map((w, c) => <i key={c} className="sk-line" style={{ width: w }} />)}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function MatchDossier({ info, busy, pendingMap, playerId, faceit, faceitErr, faceitKey, Hint, onPick, clipCount, onCard }) {
   const [sec, setSec] = useState("players");
+  if (!info && busy) return <DossierSkeleton map={pendingMap} />;
   if (!info) {
-    return <p className="empty dim">{busy ? tr("Разбираю матч по тикам...") : tr("Загрузи демку - здесь будет все, что из нее можно достать.")}</p>;
+    return <p className="empty dim">{tr("Загрузи демку - здесь будет все, что из нее можно достать.")}</p>;
   }
   const [t1, t2] = info.teams || [];
   const teamAvg = (side) => {
@@ -90,7 +131,7 @@ export function MatchDossier({ info, busy, playerId, faceit, faceitErr, faceitKe
   const f = info.facts || {};
 
   return (
-    <div className="dz" style={{ "--map": mapTint(info.map) }}>
+    <div className="dz dz-reveal" style={{ "--map": mapTint(info.map) }}>
       <div className="dz-hero">
         <div className="dz-map">
           <span className="mono dim">{info.map}</span>
@@ -135,8 +176,8 @@ export function MatchDossier({ info, busy, playerId, faceit, faceitErr, faceitKe
               </tr>
             </thead>
             <tbody>
-              {["CT", "T"].map((side) => info.players.filter((p) => p.side === side).map((p, i) => (
-                <tr key={p.id} className={`${p.id === playerId ? "is-me" : ""} ${i === 0 ? "is-first" : ""} ${onPick ? "is-pickable" : ""} dz-row--${side.toLowerCase()}`}
+              {["CT", "T"].map((side, si) => info.players.filter((p) => p.side === side).map((p, i) => (
+                <tr key={p.id} style={{ "--i": si * 5 + i }} className={`${p.id === playerId ? "is-me" : ""} ${i === 0 ? "is-first" : ""} ${onPick ? "is-pickable" : ""} dz-row--${side.toLowerCase()}`}
                   onClick={onPick ? () => onPick(p.id) : undefined} title={onPick ? tr("Выбрать игрока для хайлайтов") : undefined}>
                   <td className="dz-name">
                     <FaceitLevel level={faceit?.[p.id]?.[0]} elo={faceit?.[p.id]?.[1]} /><b>{p.name}</b>

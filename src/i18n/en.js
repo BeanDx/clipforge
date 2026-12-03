@@ -834,6 +834,7 @@ export default {
   "после, сек": "after, s",
   "пример": "example",
   "припев": "chorus",
+  "открываю...": "opening...",
   "пробежал": "distance",
   "пропорции": "aspect ratio",
   "разбираю...": "reading...",

@@ -877,10 +877,12 @@ export default function HighlightRenderer() {
   };
   // номер последней загрузки: если пока разбиралась одна демка, открыли другую, ответ первой не нужен
   const loadReq = useRef(0);
+  // какая демка сейчас открывается: пока она разбирается, прошлую не показываем (заготовка досье вместо неё)
+  const [opening, setOpening] = useState(null);
   const loadPath = useCallback(async (path) => {
     if (!path?.toLowerCase().endsWith(".dem")) return;
     const req = ++loadReq.current;
-    setError(""); setParsing(true); setFixNote(null);
+    setError(""); setParsing(true); setFixNote(null); setOpening(path);
     try {
       const raw = JSON.parse(await invoke("parse_demo", { path }));
       if (req !== loadReq.current) return;
@@ -911,7 +913,7 @@ export default function HighlightRenderer() {
       });
       loadInfo(path);
     } catch (e) { if (req === loadReq.current) setError(demoError(path, e)); }
-    if (req === loadReq.current) setParsing(false);
+    if (req === loadReq.current) { setParsing(false); setOpening(null); }
   }, [pad]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Пачка демок сразу (выбор нескольких файлов или перетаскивание): каждая разбирается и попадает
@@ -957,6 +959,11 @@ export default function HighlightRenderer() {
     setArchive((list) => list.map((d) => (d.path === path ? { ...d, title: title.trim() } : d)));
   const removeDemo = (path) => setArchive((list) => list.filter((d) => d.path !== path));
   const demoTitle = demo && (archive.find((d) => d.path === demo.path)?.title || demo.name);
+  // открывается другая демка: вместо прошлой — её имя и заготовка досье (карта, если она уже известна архиву)
+  const switching = !!opening && opening !== demo?.path;
+  const openingEntry = switching ? archive.find((d) => d.path === opening) : null;
+  const openingTitle = switching ? (openingEntry?.title || opening.split(/[\\/]/).pop()) : "";
+  const openingMap = openingEntry?.info?.map || (switching ? cachedInfo(opening)?.map : "") || "";
 
   useEffect(() => {
     const un = getCurrentWebview().onDragDropEvent((e) => {
@@ -2123,7 +2130,12 @@ const voicePayload = useMemo(() => {
               onKeyDown={(e) => e.key === "Enter" && pickFile()}
             >
               <span className="corner tl" /><span className="corner tr" /><span className="corner bl" /><span className="corner br" />
-              {demo ? (
+              {switching ? (
+                <div className="drop__file drop__file--opening">
+                  <b className="mono">{openingTitle}</b>
+                  <span className="mono dim"><i className="dz-skel__dot" />{openingMap ? `${mapName(openingMap)} · ` : ""}{tr("открываю...")}</span>
+                </div>
+              ) : demo ? (
                 <div className="drop__file">
                   <b className="mono">{demoTitle}</b>
                   <span className="mono dim">
@@ -2139,20 +2151,22 @@ const voicePayload = useMemo(() => {
                 </div>
               )}
             </div>
-            {fixNote && demo && <p className="demo-fixed">{fixNote}</p>}
+            {fixNote && demo && !switching && <p className="demo-fixed">{fixNote}</p>}
             {error && <p className="mono err">{trError(error)}</p>}
           </Frame>
 
-          {demo && (
-            <Frame title={tr("Досье матча")} meta={infoBusy ? tr("разбираю...") : info ? tr("{0} игроков · {1} киллов", info.players.length, info.facts?.kills ?? 0) : ""} className="span-2"
+          {(demo || switching) && (
+            <Frame title={tr("Досье матча")} meta={switching || infoBusy ? tr("разбираю...") : info ? tr("{0} игроков · {1} киллов", info.players.length, info.facts?.kills ?? 0) : ""} className="span-2"
               help={tr("Все, что можно вытащить из демки сверх обычного: прицелы игроков, точность, контрстрейф, время до убийства, пробежка, чат, настройки сервера. Уровни FACEIT - если в \"Настройках\" указан ключ API.")}>
-              <MatchDossier info={info} busy={infoBusy} playerId={playerId} faceit={faceit} faceitErr={faceitErr} faceitKey={faceitKey} Hint={Hint}
+              <MatchDossier info={switching ? null : info} busy={switching || infoBusy} pendingMap={switching ? openingMap : info?.map || archive.find((d) => d.path === demo?.path)?.info?.map || ""} playerId={playerId} faceit={faceit} faceitErr={faceitErr} faceitKey={faceitKey} Hint={Hint}
                 clipCount={clipCount} onPick={(id) => players.some((p) => p.id === id) && setPlayerId(id)}
                 onCard={() => makeCard()} />
             </Frame>
           )}
 
-          <Frame title={tr("Анализ матча")} meta={tr("{0} событий", events.length)} className="span-2"
+          {/* пока досье считается, анализ не показываем: появится под готовым досье */}
+          {!switching && !(demo && infoBusy && !info) && (
+          <Frame title={tr("Анализ матча")} meta={tr("{0} событий", events.length)} className="span-2 an-reveal"
             help={tr("Кликай по моментам, чтобы выбрать их для рендера. Ролик можно собрать из нескольких матчей: ниже в блоке \"Ролик\" нажми \"+ моменты из другой демки\" и выбери моменты там - в рендер попадет все выбранное из всех демок.")}>
             {/* игрок выбирается кликом по нику в «Досье матча»; пока досье считается — здесь */}
             {players.length > 0 && !info && (
@@ -2248,6 +2262,7 @@ const voicePayload = useMemo(() => {
               </>
             )}
           </Frame>
+          )}
 
           {(demo || others.length > 0) && (
             <ReelPanel archive={archive} mine={mine} others={others} busy={rendering || parsing}

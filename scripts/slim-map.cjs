@@ -62,6 +62,9 @@ try {
   for (let ni = 0; ni < j.nodes.length; ni++) {
     const node = j.nodes[ni];
     if (node.mesh == null || !world[ni]) continue;
+    // то, чего в игре не видно или почти не видно, а без текстур рисуется сплошными плитами:
+    // затенители для запекания света (toolsblocklight), лучи света, объёмы пыли в лучах и пар
+    if (/blocklight|lightshaft|_dust_\d{3}\.meshset|steam_\d{3}\.meshset/i.test(j.meshes[node.mesh].name || node.name || "")) continue;
     const m = world[ni];
     // нормали: обратная транспонированная 3x3 (для поворотов и равномерного масштаба хватает самой матрицы)
     for (const prim of j.meshes[node.mesh].primitives) {

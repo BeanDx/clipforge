@@ -699,6 +699,37 @@
 .an-player b { color: var(--yellow); }
 .dz-table tr.is-pickable { cursor: pointer; }
 .dz-table tr.is-pickable:hover .dz-name b { color: var(--teal); }
+/* заготовка досье, пока матч разбирается (dossier.jsx → DossierSkeleton) */
+.sk-line {
+  display: block; height: 10px; border-radius: 3px;
+  background: linear-gradient(90deg, rgba(255,255,255,.05) 25%, rgba(255,255,255,.11) 50%, rgba(255,255,255,.05) 75%) 0 0 / 200% 100%;
+  animation: gl-skel 1.4s linear infinite;
+}
+.sk-line--big { height: 30px; margin: 4px 0; }
+.sk-line--score { grid-column: 2; grid-row: 1 / 3; width: 34px; height: 30px; }
+.sk-line--dot { width: 18px; height: 18px; border-radius: 50%; flex: none; }
+.dz-skel:not(.has-map) .dz-hero { --map: var(--line-hi); }
+.dz-skel:not(.has-map) .dz-hero::before { box-shadow: none; opacity: .5; }
+.dz-skel.has-map .dz-map b { animation: dz-in .35s var(--ease) both; }
+.drop__file--opening .mono.dim { display: inline-flex; align-items: center; gap: 8px; }
+.dz-skel .dz-team { row-gap: 8px; }
+.dz-skel__note { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; font-size: .72rem; }
+.dz-skel__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 8px var(--teal); animation: pulse 1s ease-in-out infinite; }
+.dz-skel__tab { padding: 10px 14px 9px; }
+.dz-skel__rows { display: flex; flex-direction: column; }
+.dz-skel__row {
+  display: flex; align-items: center; gap: 22px; padding: 9px 10px; border-bottom: 1px solid var(--line); overflow: hidden;
+  animation: fx-in .35s var(--ease) both; animation-delay: calc(var(--i) * 40ms);
+}
+/* готовое досье проявляется на месте заготовки: шапка, потом строки игроков по очереди */
+.dz-reveal { animation: dz-in .4s var(--ease) both; }
+.dz-reveal .dz-hero { animation: dz-in .45s var(--ease) both; }
+.dz-reveal .dz-table tbody tr { animation: fx-in .35s var(--ease) both; animation-delay: calc(120ms + var(--i, 0) * 35ms); }
+.an-reveal { animation: dz-in .45s var(--ease) .15s both; }
+@keyframes dz-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) {
+  .sk-line, .dz-skel__dot, .dz-skel__row, .dz-reveal, .dz-reveal .dz-hero, .dz-reveal .dz-table tbody tr, .an-reveal { animation: none; }
+}
 .dz-clips { margin-left: 4px; padding: 1px 6px; font-size: .66rem; color: var(--teal); border: 1px solid rgba(var(--t-rgb), .35); }
 .card-modal {
   position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px;

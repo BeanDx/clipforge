@@ -16,6 +16,8 @@ static BUSY: Mutex<()> = Mutex::new(());
 
 // версия зафиксирована: формат CLI и экспорта меняется между релизами
 const S2V_VERSION: &str = "20.1";
+// версия сжатия карты (scripts/slim-map.cjs): поменялась — выгруженные карты пересобираются
+const SLIM_VERSION: u32 = 3;
 
 fn base() -> PathBuf {
     let b = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -84,7 +86,7 @@ pub async fn scene_map(app: AppHandle, cs2: String, map: String) -> Result<Strin
         let csgo = csgo_dir(&cs2).ok_or("не найдена папка CS2 - укажи cs2.exe в настройках")?;
         let vpk = csgo.join("maps").join(format!("{map}.vpk"));
         let meta = fs::metadata(&vpk).map_err(|_| format!("карты {map} нет в установленной CS2 (мастерская и старые карты не поддерживаются)"))?;
-        let stamp = format!("{S2V_VERSION}|{}|{:?}", meta.len(), meta.modified().ok());
+        let stamp = format!("{S2V_VERSION}|{SLIM_VERSION}|{}|{:?}", meta.len(), meta.modified().ok());
         let out = base().join("maps3d").join(&map);
         let bin = out.join("map.bin");
         let stamp_file = out.join("stamp.txt");
