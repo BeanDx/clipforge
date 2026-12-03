@@ -95,6 +95,12 @@ const RESOLUTIONS = [
   { id: "720x1280",  ratio: "9:16", label: "720p",  width: 720,  height: 1280, mbps: 12, crf: 20 },
 ];
 const RATIOS = ["16:9", "4:3", "1:1", "9:16"];
+// субкадров на кадр видео для блюра; потолок частоты записи — как MAX_REC_FPS в render.rs
+const BLUR_SAMPLES = [3, 6, 12];
+const MAX_REC_FPS = 960;
+// во сколько раз запись чаще готового видео (как rec_mult в render.rs)
+const recMult = ({ blur, blurSamples, fps, slowmo }) =>
+  Math.max(slowmo ? 3 : 1, blur ? Math.max(3, Math.min(blurSamples, Math.floor(MAX_REC_FPS / fps))) : 1);
 
 const DEFAULT_PATHS = {
   hlae: "C:\\Program Files (x86)\\HLAE\\HLAE.exe",
@@ -710,6 +716,8 @@ export default function HighlightRenderer() {
 
   const [fps, setFps] = useState(() => savedOr("fps", 120));
   const [blur, setBlur] = useState(() => savedOr("blur", true));
+  const [blurSamples, setBlurSamples] = useState(() => savedOr("blurSamples", 3, (v) => BLUR_SAMPLES.includes(v)));
+  const [blurShort, setBlurShort] = useState(() => savedOr("blurShort", false));
   const [fov, setFov] = useState(() => savedOr("fov", 90));
   // формат видео по умолчанию (задаётся в «Настройках», переживает перезапуск) — с него стартует каждый клип
   const [videoDefault, setVideoDefault] = useState(() => {
@@ -810,8 +818,8 @@ export default function HighlightRenderer() {
   }, [paths.hlae, ffReady]);
 
   useEffect(() => {
-    try { localStorage.setItem("cf-clip", JSON.stringify({ fx, voice, fps, blur, fov, aspect, stretch, resId, trim, pad, vm, useGpu })); } catch { /* только на сессию */ }
-  }, [fx, voice, fps, blur, fov, aspect, stretch, resId, trim, pad, vm, useGpu]);
+    try { localStorage.setItem("cf-clip", JSON.stringify({ fx, voice, fps, blur, blurSamples, blurShort, fov, aspect, stretch, resId, trim, pad, vm, useGpu })); } catch { /* только на сессию */ }
+  }, [fx, voice, fps, blur, blurSamples, blurShort, fov, aspect, stretch, resId, trim, pad, vm, useGpu]);
 
   const resOptions = useMemo(() => RESOLUTIONS.filter((r) => r.ratio === aspect), [aspect]);
   const res = resOptions.find((r) => r.id === resId) ?? resOptions[0];
@@ -1225,7 +1233,7 @@ const voicePayload = useMemo(() => {
     const hlae = reuse ? paths.hlae : await ensureHlae().catch(() => paths.hlae);
     // проверка системы: место на диске, пути, драйвер, батарея — ошибки не пускают, предупреждения спрашивают
     {
-      const recFps = blur || fxJob.slowmo || sel.some((c) => c.drops?.length) ? fps * 3 : fps;
+      const recFps = fps * recMult({ blur, blurSamples, fps, slowmo: fxJob.slowmo || sel.some((c) => c.drops?.length) });
       // повторы от лица жертвы добавляют к записи примерно половину длины клипов
       const secs = reuse ? 0 : sel.reduce((s, c) => s + (c.end - c.start) / 64, 0) * (fxJob.camVictim ? 1.6 : 1);
       // самый длинный клип: сырьё лежит на диске только у пары клипов сразу, а не у всей записи
@@ -1433,7 +1441,7 @@ const voicePayload = useMemo(() => {
       setStage("");
       if (o) demoPath = demoPath0;
       await invoke("start_render", { job: { demo: demoPath, hlae, cs2: paths.cs2, out: paths.out,
-        clips: sel, fps, blur, fov, width, height, crf, vmFov: vm.fov, vmX: vm.x, vmY: vm.y, vmZ: vm.z,
+        clips: sel, fps, blur, blurSamples, blurShort, fov, width, height, crf, vmFov: vm.fov, vmX: vm.x, vmY: vm.y, vmZ: vm.z,
         voiceIndices: voicePayload.indices, voiceIndicesHigh: voicePayload.indicesHigh,
         gpuEncoder: useGpu && gpuEnc ? gpuEnc : null, ...fxJob, stamp, startKey, stretch: stretch && aspect === "4:3", merge: o ? false : merge.on, keepParts: merge.keep,
         partsDir: o?.partsDir ?? null, reshade: o ? !!o.reshade : !reuse && !!fx.rtx, ultra: ultraOn,
@@ -1481,7 +1489,7 @@ const voicePayload = useMemo(() => {
   const onList = (pairs, none) => pairs.filter(([on]) => on).map(([, l]) => l).join(" · ") || none;
   const skinCount = Object.keys(skinPlan.weapons || {}).length + (skinPlan.knife ? 1 : 0) + (skinPlan.gloves ? 1 : 0);
   const studioSummary = {
-    video: `${res.label} · ${aspect} · ${fps} fps${blur ? " · blur" : ""}`,
+    video: `${res.label} · ${aspect} · ${fps} fps${blur ? ` · blur ${blurSamples}×${blurShort ? " 180°" : ""}` : ""}`,
     effects: onList([[fx.potato, tr("картошка")], [fx.rtx && !fx.ultra, tr("кино-графика")], [fx.rtx && fx.ultra, tr("мега-качество")], [fx.slowmo, "slow-mo"], [fx.damage, tr("урон")], [fx.killFlash, tr("вспышка")], [fx.hsZoom, tr("зум на HS")], [fx.xray, "x-ray"], [fx.hud !== "full", fx.hud === "match" ? tr("HUD матча") : tr("килфид")]], tr("без эффектов")),
     camera: onList([[fx.camVictim, tr("повтор")], [fx.camOrbit, tr("облет")]], tr("обычная")),
     sound: onList([[voice !== "none", tr("голоса: {0}", tr(VOICE_MODES.find(([k]) => k === voice)?.[1] ?? "").toLowerCase())], [music.enabled && music.path, tr("трек")], [music.enabled && music.path && music.beatFx, tr("в такт")]], tr("звук игры")),
@@ -1580,7 +1588,23 @@ const voicePayload = useMemo(() => {
             </div>
             <div className="studio-col">
               <Toggle label="Motion Blur" hint={tr("Смешивание субкадров")} checked={blur} onChange={setBlur}
-                help={tr("Игра пишется с тройной частотой кадров, и каждые три кадра смешиваются в один. Движения выглядят мягко и \"кинематографично\".")} />
+                help={tr("Игра пишется в несколько раз чаще, чем частота готового видео, и соседние кадры смешиваются в один. Движения выглядят мягко и \"кинематографично\".")} />
+              <div className={`mu-sub ${blur ? "is-open" : ""}`}>
+                <div className="blur-opts">
+                  <div className="field">
+                    <span className="field__row"><span>{tr("Плавность")}<Hint text={tr("Сколько кадров игры смешивается в один кадр видео. 3× - быстро, но на резких движениях видны отдельные копии картинки. 6× и 12× дают сплошной шлейф, но запись и сборка идут во столько же раз дольше, а сырье занимает больше места. При высоком FPS субкадров меньше, чтобы запись не шла вечно.")} /></span>
+                      <b className="mono accent">{tr("запись {0} к/с", fps * recMult({ blur: true, blurSamples, fps, slowmo: fx.slowmo }))}</b></span>
+                    <div className="ratios" role="radiogroup" aria-label={tr("Плавность блюра")}>
+                      {BLUR_SAMPLES.map((n) => (
+                        <button key={n} type="button" role="radio" aria-checked={blurSamples === n} disabled={!blur}
+                          className={blurSamples === n ? "is-on" : ""} onClick={() => setBlurSamples(n)}>{n}×</button>
+                      ))}
+                    </div>
+                  </div>
+                  <Toggle label={tr("Кино-выдержка 180°")} hint={tr("Шлейф вдвое короче, картинка четче")} checked={blurShort} disabled={!blur} onChange={setBlurShort}
+                    help={tr("Смешивается только половина кадров, как у киношной камеры. Размытие слабее, движение остается плавным, а мелкие детали читаются лучше.")} />
+                </div>
+              </div>
               <Toggle label={tr("Кодировать на GPU")}
                 help={tr("Сжимать видео на видеокарте, а не на процессоре. В разы быстрее, качество почти то же. Если не получится, программа сама перейдет на CPU.")}
                 hint={gpuEnc === undefined ? tr("Проверяю видеокарту...") : gpuEnc ? tr("{0} · в разы быстрее CPU", GPU_NAMES[gpuEnc]) : tr("Аппаратный кодировщик не найден")}

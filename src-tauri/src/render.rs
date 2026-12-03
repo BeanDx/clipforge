@@ -118,6 +118,15 @@ pub struct Job {
     clips: Vec<Clip>,
     fps: u32,
     blur: bool,
+    // субкадров на кадр готового видео для блюра: 3 — быстро, больше — плавнее, но дольше запись
+    #[serde(default = "three")]
+    blur_samples: u32,
+    // «кино-выдержка» 180°: смешивается половина субкадров — шлейф вдвое короче и чище
+    #[serde(default)]
+    blur_short: bool,
+    // частота кадров сырья, из которого собираем клип: своя запись или запись прошлого рендера
+    #[serde(skip)]
+    src_fps: u32,
     fov: u32,
     width: u32,
     height: u32,
@@ -195,6 +204,30 @@ pub struct Job {
 // во сколько раз больше пишется кадр при «Мега-качестве»
 const ULTRA_SS: u32 = 2;
 fn yes() -> bool { true }
+fn three() -> u32 { 3 }
+// Потолок частоты записи: выше запись и сборка идут слишком долго, а разницы уже не видно
+const MAX_REC_FPS: u32 = 960;
+
+// Во сколько раз запись чаще готового видео: блюру — выбранное число субкадров (в пределах
+// MAX_REC_FPS), slow-mo и припевам — минимум 3, чтобы замедление шло по реальным кадрам
+fn rec_mult(j: &Job) -> u32 {
+    let need = if j.slowmo || j.clips.iter().any(|c| !c.drops.is_empty()) { 3 } else { 1 };
+    let blur = if j.blur { j.blur_samples.clamp(3, (MAX_REC_FPS / j.fps.max(1)).max(3)) } else { 1 };
+    need.max(blur)
+}
+
+// Блюр: скользящее смешивание субкадров записи, до выборки fps=. Окно — все mult субкадров
+// кадра (выдержка 360°) или половина (180°). При 4+ субкадрах веса к краям окна плавно
+// меньше, и у шлейфа нет резкой границы. 3 равных субкадра — прежний вид блюра.
+fn blur_filter(mult: u32, short: bool) -> Option<String> {
+    let n = if short { mult.div_ceil(2) } else { mult };
+    if n < 2 { return None; }
+    if n <= 3 { return Some(format!("tmix=frames={n}")); }
+    let w: Vec<String> = (0..n)
+        .map(|i| format!("{:.2}", 0.5 + 0.5 * (std::f64::consts::PI * (i as f64 + 0.5) / n as f64).sin()))
+        .collect();
+    Some(format!("tmix=frames={n}:weights='{}'", w.join(" ")))
+}
 
 // Переход между клипами в ролике, секунды (тот же REEL_XFADE во фронтенде — на него сдвинут трек)
 const REEL_XFADE: f64 = 0.35;
@@ -660,7 +693,12 @@ fn post_filter(j: &Job, cl: &Clip, has_audio: bool, rubberband: bool, hud: Optio
         head += &format!("[0:v]scale={}:{}:flags=lanczos{clean}[vu];", j.width, j.height);
         cur = "vu";
     }
-    if j.blur { head += &format!("[{cur}]tmix=frames=3[vb];"); cur = "vb"; }
+    // сырьё может быть чаще, чем нужно этому рендеру (пересборка без игры) — окно по факту
+    let src_mult = if j.src_fps > 0 { (j.src_fps / j.fps.max(1)).max(1) } else { rec_mult(j) };
+    if let Some(f) = blur_filter(src_mult, j.blur_short).filter(|_| j.blur) {
+        head += &format!("[{cur}]{f}[vb];");
+        cur = "vb";
+    }
     // «Картошка»: mat_fullbright даёт бледную пересвеченную картинку (экспозицию игры командами
     // не поправить) — возвращаем контраст и сочный цвет. До своего HUD, чтобы его цвета не менялись
     if j.potato { head += &format!("[{cur}]{POTATO_GRADE}[vp];"); cur = "vp"; }
@@ -1385,7 +1423,7 @@ fn finish_take(j: &Job, ff: &Path, d: &Path, clip: &Clip, dst: &Path, hud_dir: O
 }
 
 #[tauri::command]
-pub fn start_render(app: AppHandle, job: Job) -> Result<(), String> {
+pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
     if job.clips.is_empty() {
         return Err("не выбраны клипы".into());
     }
@@ -1402,9 +1440,9 @@ pub fn start_render(app: AppHandle, job: Job) -> Result<(), String> {
     let cfg_dir = cs2
         .ancestors().nth(3).ok_or("неверный путь к cs2.exe")?
         .join("csgo").join("cfg");
-    // Тройной fps нужен и блюру (смешивание 3→1), и slow-mo (реальные кадры вместо дублей)
-    let drops = job.clips.iter().any(|c| !c.drops.is_empty());
-    let rec_fps = if job.blur || job.slowmo || drops { job.fps * 3 } else { job.fps };
+    // Запись в несколько раз чаще готового видео нужна и блюру (смешивание субкадров), и slow-mo
+    let rec_fps = job.fps * rec_mult(&job);
+    job.src_fps = rec_fps;
     let stamp = if job.stamp.is_empty() { "render".to_string() } else { job.stamp.clone() };
     // Свежая папка на каждый рендер: старые take-папки не смешиваются с новыми клипами
     let work = PathBuf::from(&job.out).join(".clipforge_tmp").join(&stamp);
@@ -1439,8 +1477,9 @@ pub fn start_render(app: AppHandle, job: Job) -> Result<(), String> {
             return Err("другое разрешение, чем в прошлом рендере, нужна новая запись".into());
         }
         if last.rec_fps < rec_fps {
-            return Err("для блюра и замедлений нужна запись с тройной частотой кадров, нужна новая запись".into());
+            return Err("для блюра и замедлений нужна запись с большей частотой кадров, нужна новая запись".into());
         }
+        job.src_fps = last.rec_fps;
         for d in takes(&cache) {
             if let Some(name) = d.file_name() { fs::rename(&d, work.join(name)).map_err(|e| e.to_string())?; }
         }
@@ -1869,6 +1908,33 @@ mod replay_voice_tests {
         // сначала уменьшение до итогового размера, блюр уже по уменьшенному кадру
         assert!(g.starts_with("[0:v]scale=1280:960:flags=lanczos,hqdn3d"));
         assert!(g.contains("[vu]tmix=frames=3[vb]"));
+    }
+
+    #[test]
+    fn blur_samples_set_window_and_record_rate() {
+        let mut j = job(false);
+        j.blur = true;
+        assert_eq!(rec_mult(&j), 3);
+        j.blur_samples = 12;
+        assert_eq!(rec_mult(&j), 12);
+        let g = post_filter(&j, &j.clips[0], true, false, None, false);
+        assert!(g.contains("[0:v]tmix=frames=12:weights='0.57 0.69 0.80 0.90 0.96 1.00 1.00 0.96 0.90 0.80 0.69 0.57'[vb]"));
+        // 180°: половина окна
+        j.blur_short = true;
+        assert!(post_filter(&j, &j.clips[0], true, false, None, false).contains("tmix=frames=6:"));
+        // высокий fps — меньше субкадров, но не меньше трёх
+        j.fps = 240;
+        assert_eq!(rec_mult(&j), 4);
+        j.fps = 480;
+        assert_eq!(rec_mult(&j), 3);
+        // пересборка из более частой записи: окно по реальному сырью
+        j.fps = 60;
+        j.blur_samples = 3;
+        j.blur_short = false;
+        j.src_fps = 600;
+        assert!(post_filter(&j, &j.clips[0], true, false, None, false).contains("tmix=frames=10:"));
+        j.blur = false;
+        assert!(!post_filter(&j, &j.clips[0], true, false, None, false).contains("tmix"));
     }
 
     #[test]

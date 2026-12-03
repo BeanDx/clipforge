@@ -1152,6 +1152,9 @@
 .mu-sub.is-open > * { overflow: visible; } /* иначе обрезалась бы подсказка «?» */
 .mu-beat { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: center; padding: 4px 0 6px; }
 .mu-beat .ratios { margin-bottom: 0; }
+/* настройки блюра: подпись с частотой записи, кнопки и «кино-выдержка» — одним блоком под переключателем */
+.mu-sub > .blur-opts { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; padding-bottom: 2px; }
+.blur-opts .ratios { margin-bottom: 0; }
 @media (max-width: 900px) { .mu-beat { grid-template-columns: 1fr; } }
 .mu-mix { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 @media (max-width: 900px) { .mu-mix { grid-template-columns: 1fr; } }
