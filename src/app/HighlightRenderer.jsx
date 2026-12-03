@@ -13,6 +13,7 @@ import { SkinsPanel, planForRust, planIsEmpty } from "../features/skins/skins";
 import { MusicPanel, MUSIC_DEFAULT, renderLyricFrames, chorusDrops, alignChorusToKill, chainMusic } from "../features/music/music";
 import { orbitPath, tailPath } from "../features/demo/cine";
 import Scene3DButton from "../features/scene3d/Scene3DButton";
+import SwarmButton from "../features/scene3d/SwarmButton";
 import { lyricStyle } from "../features/music/lyricStyles";
 import { MatchDossier, infoSummary, mapName, mapTint } from "../features/match/dossier";
 import { drawCard } from "../features/match/card";
@@ -2235,6 +2236,8 @@ const voicePayload = useMemo(() => {
             {info && playerId && (
               <p className="an-player mono dim">
                 {tr("игрок")} <b>{players.find((p) => p.id === playerId)?.name}</b> · {myClips.length} {tr("клип. · сменить - клик по нику в досье")}
+                <SwarmButton demoPath={demo?.path} steamid={playerId} name={players.find((p) => p.id === playerId)?.name || ""}
+                  map={info?.map || (demo && cachedInfo(demo.path)?.map) || ""} cs2={paths.cs2} />
               </p>
             )}
             <div className="chips">

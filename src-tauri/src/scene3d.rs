@@ -17,7 +17,7 @@ static BUSY: Mutex<()> = Mutex::new(());
 // версия зафиксирована: формат CLI и экспорта меняется между релизами
 const S2V_VERSION: &str = "20.1";
 // версия сжатия карты (scripts/slim-map.cjs): поменялась — выгруженные карты пересобираются
-const SLIM_VERSION: u32 = 3;
+const SLIM_VERSION: u32 = 4; // 4: цвета материалов в вершинах
 
 fn base() -> PathBuf {
     let b = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -104,7 +104,8 @@ pub async fn scene_map(app: AppHandle, cs2: String, map: String) -> Result<Strin
         cmd.arg("-i").arg(&vpk)
             .arg("-f").arg(format!("maps/{map}/world.vwrld_c"))
             .arg("-o").arg(&raw)
-            .args(["--gltf_export_format", "glb", "-d"]);
+            // с материалами: slim-map.cjs берёт из текстур цвет вершин, сами PNG потом удаляются вместе с raw
+            .args(["--gltf_export_format", "glb", "--gltf_export_materials", "-d"]);
         no_window(&mut cmd);
         let res = cmd.output().map_err(|e| format!("не удалось запустить Source 2 Viewer: {e}"))?;
         let Some(glb) = find_glb(&raw) else {
@@ -218,6 +219,14 @@ pub async fn scene_players(path: String, start: i64, end: i64, steamid: String) 
 #[tauri::command]
 pub async fn scene_grenades(path: String, start: i64, end: i64) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || crate::render::run_node("scene.cjs", &["--grenades", &path, &start.to_string(), &end.to_string()]))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// «Рой»: путь игрока во всех раундах матча (scripts/scene.cjs --swarm)
+#[tauri::command]
+pub async fn scene_swarm(path: String, steamid: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::render::run_node("scene.cjs", &["--swarm", &path, &steamid]))
         .await
         .map_err(|e| e.to_string())?
 }

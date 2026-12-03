@@ -6,6 +6,7 @@
 // shots — выстрелы (без гранат и ножа): [[tick, steamid], ...]
 // zoom — прицел игрока steamid: [[номер кадра, 0 | 1 | 2], ...] со сменами (0 — без зума)
 // nades — разрывы гранат: [{ k: smoke|fire|flash|he, t: тик начала, e: тик конца, x, y, z }]
+// С флагом --swarm <demo> <steamid> — путь игрока во всех раундах (окно «Рой», см. swarm()).
 // С флагом --grenades вместо всего этого — полёт гранат: { nades: [{ k, id, p: [[tick, x, y, z], ...] }] }
 // f[i] — состояние на тике start + i * step (null — игрока в этом тике нет).
 // offset: game_time = tick / 64 + offset (время в XML mirv_campath — игровое).
@@ -102,10 +103,78 @@ function clipData(file, a, b, me) {
   return { step: STEP, start, offset, players, weapons, kills, shots, zoom, nades };
 }
 
+// «Рой»: путь игрока steamid во всех раундах матча, время — от конца фризтайма.
+// { step, rounds: [{ r, side, win, len, p: [[x, y, z], ...], died, killer, kills: [{ t, x, y, z, hs, vn }] }] }
+// p[i] — позиция на секунде i * step / 64 раунда; путь кончается смертью или концом раунда.
+// died — секунда смерти (null — дожил), win — true / false / null (не понять), len — длина раунда в секундах.
+const SWARM_STEP = 8;
+function swarm(file, me) {
+  me = String(me);
+  const starts = new Map();
+  for (const e of parseEvent(file, "round_freeze_end", [], ["total_rounds_played"])) starts.set(e.total_rounds_played + 1, e.tick);
+  const list = [...starts.entries()].sort((a, b) => a[0] - b[0]);
+  if (!list.length) return { step: SWARM_STEP, rounds: [] };
+  const evTicks = (name) => { try { return parseEvent(file, name, [], []).map((e) => e.tick).sort((a, b) => a - b); } catch { return []; } };
+  const roundEnds = evTicks("round_end"), official = evTicks("round_officially_ended"), panel = evTicks("cs_win_panel_match");
+  const deaths = parseEvent(file, "player_death", ["X", "Y", "Z", "team_num"], []);
+  const lastTick = Math.max(0, ...panel, ...official, ...deaths.map((d) => d.tick));
+  const bounds = list.map(([r, start], i) => {
+    const next = i + 1 < list.length ? list[i + 1][1] : lastTick + 1;
+    const end = roundEnds.find((t) => t > start && t < next) ?? official.find((t) => t > start && t < next) ?? next - 1;
+    return { r, start, end: Math.max(start + SWARM_STEP, end) };
+  });
+  // счёт команд в начале каждого раунда и в конце матча: чей вырос — тот раунд и выиграл
+  const snapTicks = [...bounds.map((b) => b.start), lastTick];
+  const score = new Map(); // tick → { mine, other, side }
+  for (const s of parseTicks(file, ["team_num", "team_rounds_total"], snapTicks)) {
+    if (s.team_num !== 2 && s.team_num !== 3) continue;
+    const at = score.get(s.tick) || {};
+    if (String(s.steamid) === me) { at.mine = s.team_rounds_total ?? 0; at.side = s.team_num; }
+    else at[`t${s.team_num}`] = s.team_rounds_total ?? 0;
+    score.set(s.tick, at);
+  }
+  const enemyScore = (at) => (at && at.side ? at[`t${at.side === 2 ? 3 : 2}`] : undefined);
+  const ticks = [];
+  for (const b of bounds) for (let t = b.start; t <= b.end; t += SWARM_STEP) ticks.push(t);
+  let rows = parseTicks(file, ["X", "Y", "Z", "is_alive", "team_num"], ticks, [me]);
+  if (!rows.length) rows = parseTicks(file, ["X", "Y", "Z", "is_alive", "team_num"], ticks);
+  const pos = new Map();
+  for (const r of rows) if (String(r.steamid) === me && r.X != null) pos.set(r.tick, r);
+  const rounds = [];
+  bounds.forEach((b, i) => {
+    const death = deaths.find((d) => String(d.user_steamid) === me && d.tick >= b.start && d.tick <= b.end);
+    const stop = death ? death.tick : b.end;
+    const p = [];
+    let side = score.get(b.start)?.side ?? null;
+    for (let t = b.start; t <= stop + SWARM_STEP - 1; t += SWARM_STEP) {
+      const r = pos.get(t);
+      if (!r) { if (p.length) p.push(p[p.length - 1]); continue; }
+      if (!r.is_alive && p.length) break;
+      if (r.team_num === 2 || r.team_num === 3) side ??= r.team_num;
+      p.push([+r.X.toFixed(0), +r.Y.toFixed(0), +r.Z.toFixed(0)]);
+    }
+    if (p.length < 2 || !side) return;
+    const a = score.get(b.start), z = score.get(i + 1 < bounds.length ? bounds[i + 1].start : lastTick);
+    let win = null;
+    if (a?.mine != null && z?.mine != null && z.mine > a.mine) win = true;
+    else if (enemyScore(a) != null && enemyScore(z) != null && enemyScore(z) > enemyScore(a)) win = false;
+    const kills = deaths.filter((d) => String(d.attacker_steamid) === me && String(d.user_steamid) !== me && d.tick >= b.start && d.tick <= b.end
+      && d.user_team_num !== d.attacker_team_num && d.user_X != null)
+      .map((d) => ({ t: +((d.tick - b.start) / 64).toFixed(2), x: +d.user_X.toFixed(0), y: +d.user_Y.toFixed(0), z: +d.user_Z.toFixed(0), hs: !!d.headshot, vn: d.user_name || "" }));
+    rounds.push({
+      r: b.r, side, win, len: +((b.end - b.start) / 64).toFixed(2), p,
+      died: death ? +((death.tick - b.start) / 64).toFixed(2) : null,
+      killer: death ? death.attacker_name || "" : null, weapon: death ? death.weapon || "" : null, kills,
+    });
+  });
+  return { step: SWARM_STEP, rounds };
+}
+
 try {
   const args = process.argv.slice(2);
   const out = args[0] === "--grenades"
     ? flights(args[1], Math.floor(Number(args[2])), Math.floor(Number(args[3])))
+    : args[0] === "--swarm" ? swarm(args[1], args[2])
     : clipData(...args);
   process.stdout.write(JSON.stringify(out));
 } catch (e) {

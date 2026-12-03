@@ -14,3 +14,30 @@
 .mo-list li:hover .events button.mo-3d, .mo-list li:hover button.mo-3d { opacity: 1; }
 .events button.mo-3d:hover { color: var(--yellow); border-color: var(--yellow); transform: none; }
 .events button.mo-3d:active { transform: scale(.95); }
+
+/* кнопка «Весь матч на карте» в строке игрока: заметная плашка справа, в цвете акцента темы */
+.an-player { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+button.swm-btn {
+  --acc: var(--yellow); --acc-rgb: var(--y-rgb, 245, 197, 24);
+  margin-left: auto; display: inline-flex; align-items: center; gap: 10px; width: auto; padding: 7px 12px 7px 9px;
+  font-family: var(--ui, inherit); text-align: left; color: var(--text);
+  background: linear-gradient(135deg, rgba(var(--acc-rgb), .16), rgba(var(--acc-rgb), .05));
+  border: 1px solid rgba(var(--acc-rgb), .45); border-radius: var(--r-sm, 6px);
+  box-shadow: 0 0 0 0 rgba(var(--acc-rgb), 0); transition: border-color .15s, box-shadow .2s, transform .15s, background .2s;
+}
+button.swm-btn:hover {
+  border-color: var(--acc); transform: translateY(-1px);
+  background: linear-gradient(135deg, rgba(var(--acc-rgb), .26), rgba(var(--acc-rgb), .08));
+  box-shadow: 0 6px 22px -6px rgba(var(--acc-rgb), .55);
+}
+button.swm-btn:active { transform: translateY(0) scale(.98); }
+.swm-btn__ic { flex: none; width: 26px; height: 26px; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.swm-btn__map { stroke: var(--acc); stroke-width: 1.4; fill: rgba(var(--acc-rgb), .12); }
+.swm-btn__t { stroke: #ffa53a; stroke-width: 1.6; }
+.swm-btn__ct { stroke: #3fa9ff; stroke-width: 1.6; }
+.swm-btn__ic circle { fill: #ff3554; stroke: none; }
+.swm-btn__txt { display: flex; flex-direction: column; gap: 1px; line-height: 1.15; }
+.swm-btn__txt b { font-size: .82rem; font-weight: 700; color: var(--text); letter-spacing: .01em; }
+.swm-btn__txt small { font-size: .68rem; color: var(--dim); }
+.swm-btn__go { font-style: normal; color: var(--acc); font-size: .95rem; transition: transform .15s; }
+button.swm-btn:hover .swm-btn__go { transform: translateX(3px); }

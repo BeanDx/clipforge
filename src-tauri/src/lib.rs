@@ -59,6 +59,7 @@ pub fn run() {
       scene3d::scene_map,
       scene3d::scene_players,
       scene3d::scene_grenades,
+      scene3d::scene_swarm,
       voice::scene_voice,
       scene3d::scene_weapon,
       scene3d::scene_icons,

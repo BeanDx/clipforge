@@ -147,6 +147,44 @@ function dummy(color, name, me) {
   return g;
 }
 
+// карта из scripts/slim-map.cjs: уже в координатах Source, одна геометрия (её берёт и окно «Рой»)
+export async function loadMapGeometry(url, onProgress) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`карта не загрузилась (${res.status})`);
+  const total = Number(res.headers.get("content-length")) || 0;
+  const reader = res.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    onProgress?.(got, total);
+  }
+  const buf = new Uint8Array(got);
+  let o = 0;
+  for (const ch of chunks) { buf.set(ch, o); o += ch.length; }
+  const dv = new DataView(buf.buffer);
+  // S3D1 — старый кэш без цвета, S3D2 — с цветом вершин (scripts/slim-map.cjs)
+  const magic = String.fromCharCode(...buf.subarray(0, 4));
+  if (magic !== "S3D1" && magic !== "S3D2") throw new Error("неизвестный формат карты");
+  const V = dv.getUint32(4, true), I = dv.getUint32(8, true);
+  let off = 16;
+  const pos = new Float32Array(buf.buffer, off, V * 3); off += V * 12;
+  const nrm = new Int8Array(buf.buffer, off, V * 4); off += V * 4;
+  const col = magic === "S3D2" ? new Uint8Array(buf.buffer, off, V * 4) : null;
+  if (col) off += V * 4;
+  const idx = new Uint32Array(buf.buffer, off, I);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(nrm, 4), 3, 0, true));
+  if (col) g.setAttribute("color", new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(col, 4), 3, 0, true));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeBoundingSphere();
+  return g;
+}
+
 export class Scene3D {
   constructor(canvas) {
     this.canvas = canvas;
@@ -277,37 +315,13 @@ export class Scene3D {
     }
   }
 
-  // карта из scripts/slim-map.cjs: уже в координатах Source, один меш
+  // карта превью: в цветах из текстур (или светлая, если кэш старый)
   async loadMap(url, onProgress) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`карта не загрузилась (${res.status})`);
-    const total = Number(res.headers.get("content-length")) || 0;
-    const reader = res.body.getReader();
-    const chunks = [];
-    let got = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      got += value.length;
-      onProgress?.(got, total);
-    }
-    const buf = new Uint8Array(got);
-    let o = 0;
-    for (const ch of chunks) { buf.set(ch, o); o += ch.length; }
-    const dv = new DataView(buf.buffer);
-    if (String.fromCharCode(...buf.subarray(0, 4)) !== "S3D1") throw new Error("неизвестный формат карты");
-    const V = dv.getUint32(4, true), I = dv.getUint32(8, true);
-    let off = 16;
-    const pos = new Float32Array(buf.buffer, off, V * 3); off += V * 12;
-    const nrm = new Int8Array(buf.buffer, off, V * 4); off += V * 4;
-    const idx = new Uint32Array(buf.buffer, off, I);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setAttribute("normal", new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(nrm, 4), 3, 0, true));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    g.computeBoundingSphere();
-    const mat = new THREE.MeshLambertMaterial({ color: 0xc9bea9, side: THREE.DoubleSide });
+    const g = await loadMapGeometry(url, onProgress);
+    // с цветами из текстур карта в своих красках, без них — светлый макет
+    const mat = g.attributes.color
+      ? new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+      : new THREE.MeshLambertMaterial({ color: 0xc9bea9, side: THREE.DoubleSide });
     this.map = new THREE.Mesh(g, mat);
     this.scene.add(this.map);
   }

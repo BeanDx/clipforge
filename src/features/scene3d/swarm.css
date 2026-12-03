@@ -1,0 +1,191 @@
+/* пока окно открыто — без полос прокрутки программы позади (они просвечивали справа) */
+html.swm-open, html.swm-open * { scrollbar-width: none; }
+html.swm-open ::-webkit-scrollbar { display: none; }
+
+/* окно «Рой»: на весь экран, тёмное, всё управление стеклянными плашками поверх карты */
+.swm {
+  --sw-t: #ffa53a; --sw-ct: #3fa9ff; --sw-kill: #fff1c4; --sw-death: #ff3554; --sw-win: #5dffb0;
+  --sw-glass: rgba(8, 12, 20, .58); --sw-edge: rgba(150, 190, 255, .12); --sw-text: #e6edf7; --sw-dim: #7f8ca0;
+  position: fixed; inset: 0; z-index: 60; background: #04060b; color: var(--sw-text);
+  animation: swm-in .35s ease-out;
+}
+@keyframes swm-in { from { opacity: 0; } }
+.swm__view { position: absolute; inset: 0; overflow: hidden; }
+.swm__view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+.swm__view canvas:active { cursor: grabbing; }
+.swm__vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(2, 3, 6, .75) 100%),
+    linear-gradient(to bottom, rgba(4, 6, 11, .7), transparent 18%, transparent 78%, rgba(4, 6, 11, .85));
+}
+
+/* заголовок */
+.swm__title { position: absolute; left: 28px; top: 22px; pointer-events: none; animation: swm-up .6s .1s both cubic-bezier(.2, .7, .2, 1); }
+.swm__title h2 {
+  margin: 0; font-size: 34px; line-height: 1; font-weight: 800; letter-spacing: .14em; text-transform: uppercase;
+  background: linear-gradient(100deg, var(--sw-t) 0%, #fff 48%, var(--sw-ct) 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 18px rgba(120, 170, 255, .25));
+}
+.swm__title p { margin: 10px 0 0; display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--sw-dim); letter-spacing: .06em; }
+.swm__title p b { color: var(--sw-text); font-weight: 700; }
+.swm__title p span::before { content: ""; display: inline-block; width: 4px; height: 4px; margin-right: 10px; border-radius: 50%; background: currentColor; vertical-align: middle; opacity: .6; }
+@keyframes swm-up { from { opacity: 0; transform: translateY(10px); } }
+
+.swm__close {
+  position: absolute; top: 18px; right: 20px; width: 38px; height: 38px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 22px; line-height: 1; color: var(--sw-dim);
+  background: var(--sw-glass); border: 1px solid var(--sw-edge); backdrop-filter: blur(10px); transition: color .15s, border-color .15s, transform .15s;
+}
+.swm__close:hover { color: #fff; border-color: rgba(255, 255, 255, .35); transform: rotate(90deg); }
+
+/* часы раунда и счётчики */
+.swm__clock {
+  position: absolute; top: 22px; right: 76px; display: flex; align-items: center; gap: 22px; padding: 12px 18px;
+  background: var(--sw-glass); border: 1px solid var(--sw-edge); border-radius: 14px; backdrop-filter: blur(12px);
+  animation: swm-up .6s .2s both cubic-bezier(.2, .7, .2, 1);
+}
+.swm .swm__time { font-size: 34px; font-weight: 700; letter-spacing: .04em; font-variant-numeric: tabular-nums; text-shadow: 0 0 20px rgba(140, 190, 255, .35); }
+.swm__clock dl { display: flex; gap: 18px; margin: 0; }
+.swm__clock dl div { display: flex; flex-direction: column; gap: 2px; }
+.swm__clock dt { font-size: 10px; text-transform: uppercase; letter-spacing: .12em; color: var(--sw-dim); }
+.swm__clock dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.swm__clock dd i { font-style: normal; font-size: 12px; color: var(--sw-dim); font-weight: 500; }
+.swm__clock .is-alive { color: #fff; }
+.swm__clock .is-kill { color: var(--sw-kill); text-shadow: 0 0 12px rgba(255, 230, 160, .45); }
+.swm__clock .is-death { color: var(--sw-death); text-shadow: 0 0 12px rgba(255, 53, 84, .45); }
+
+/* список раундов справа */
+.swm__rounds {
+  position: absolute; right: 20px; top: 112px; bottom: 96px; width: 118px; overflow-y: auto; scrollbar-width: none;
+  display: flex; flex-direction: column; gap: 3px; padding: 6px;
+  background: var(--sw-glass); border: 1px solid var(--sw-edge); border-radius: 14px; backdrop-filter: blur(12px);
+  mask-image: linear-gradient(to bottom, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+  animation: swm-side .6s .3s both cubic-bezier(.2, .7, .2, 1);
+}
+.swm__rounds::-webkit-scrollbar { display: none; }
+@keyframes swm-side { from { opacity: 0; transform: translateX(14px); } }
+.swm-r {
+  position: relative; display: flex; align-items: center; gap: 7px; width: 100%; min-height: 26px; padding: 0 8px 0 11px;
+  border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--sw-text); text-align: left;
+  transition: background .15s, border-color .15s, opacity .2s;
+}
+.swm-r::before { content: ""; position: absolute; left: 3px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--c); box-shadow: 0 0 8px var(--c); }
+.swm-r--t { --c: var(--sw-t); }
+.swm-r--ct { --c: var(--sw-ct); }
+.swm-r.is-loss::before { opacity: .45; box-shadow: none; }
+.swm-r:hover, .swm-r.is-focus { background: rgba(255, 255, 255, .06); border-color: color-mix(in srgb, var(--c) 45%, transparent); }
+.swm-r:disabled { opacity: .22; }
+.swm-r__n { font-size: 11px; font-weight: 700; color: var(--sw-dim); }
+.swm-r.is-focus .swm-r__n { color: #fff; }
+.swm-r__kills { flex: 1; display: flex; gap: 3px; }
+.swm-r__kills i { width: 6px; height: 6px; transform: rotate(45deg); border: 1.5px solid var(--sw-kill); border-radius: 1px; }
+.swm-r__kills i.is-hs { background: var(--sw-kill); box-shadow: 0 0 6px rgba(255, 230, 160, .7); }
+.swm-r__fate { font-size: 9px; color: var(--sw-win); opacity: .8; }
+.swm-r__fate.is-dead { color: var(--sw-death); font-size: 11px; font-weight: 700; }
+
+/* подсказка о раунде */
+.swm__tip {
+  position: absolute; z-index: 4; pointer-events: none; display: flex; flex-direction: column; gap: 3px; min-width: 170px; max-width: 280px;
+  padding: 10px 12px; font-size: 12px; line-height: 1.35;
+  background: rgba(8, 12, 20, .82); border: 1px solid var(--sw-edge); border-radius: 10px; backdrop-filter: blur(12px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .45); animation: swm-tip .12s ease-out;
+}
+@keyframes swm-tip { from { opacity: 0; transform: translateY(4px); } }
+.swm__tip b { font-size: 13px; letter-spacing: .04em; }
+.swm__tip .is-t { color: var(--sw-t); }
+.swm__tip .is-ct { color: var(--sw-ct); }
+.swm__tip .is-win { color: var(--sw-win); text-transform: uppercase; font-size: 10px; letter-spacing: .14em; font-weight: 700; }
+.swm__tip .is-loss { color: var(--sw-death); text-transform: uppercase; font-size: 10px; letter-spacing: .14em; font-weight: 700; }
+.swm__tip .dim { color: var(--sw-dim); }
+
+/* загрузка */
+.swm__wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; font-size: 13px; color: var(--sw-dim); }
+/* прогресс загрузки: кольцо с процентом, по кольцу бегают два огонька (T и CT), под ним этапы */
+.swm-load { display: flex; flex-direction: column; align-items: center; gap: 26px; animation: swm-up .5s both cubic-bezier(.2, .7, .2, 1); }
+.swm-load__ring { position: relative; width: 168px; height: 168px; display: grid; place-items: center; }
+.swm-load__ring::before {
+  content: ""; position: absolute; inset: 18px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(120, 160, 255, .14), transparent 70%); animation: swm-breathe 2.4s ease-in-out infinite;
+}
+@keyframes swm-breathe { 50% { transform: scale(1.12); opacity: .6; } }
+.swm-load__ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.swm-load__track { fill: none; stroke: rgba(255, 255, 255, .07); stroke-width: 5; }
+.swm-load__bar {
+  fill: none; stroke: url(#swm-load-g); stroke-width: 5; stroke-linecap: round;
+  filter: drop-shadow(0 0 6px rgba(160, 200, 255, .6)); /* без transition: значение и так обновляется 12 раз в секунду */
+}
+.swm-load__pct { position: relative; font-size: 38px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 0 18px rgba(150, 190, 255, .45); }
+.swm-load__pct i { font-style: normal; font-size: 16px; color: var(--sw-dim); margin-left: 2px; }
+.swm-load__orbit { position: absolute; inset: 0; animation: swm-spin 2.6s linear infinite; }
+.swm-load__orbit--ct { animation-duration: 3.7s; animation-direction: reverse; inset: 12px; }
+.swm-load__orbit::after {
+  content: ""; position: absolute; top: -3px; left: 50%; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%;
+  background: #fff; box-shadow: 0 0 10px 3px var(--sw-t), 0 0 22px 6px rgba(255, 165, 58, .45);
+}
+.swm-load__orbit--ct::after { box-shadow: 0 0 10px 3px var(--sw-ct), 0 0 22px 6px rgba(63, 169, 255, .45); }
+@keyframes swm-spin { to { transform: rotate(360deg); } }
+.swm-load__steps { list-style: none; margin: 0; padding: 14px 18px; min-width: 300px; display: flex; flex-direction: column; gap: 9px;
+  background: var(--sw-glass); border: 1px solid var(--sw-edge); border-radius: 14px; backdrop-filter: blur(12px); }
+.swm-load__steps li { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--sw-dim); transition: color .2s; }
+.swm-load__steps li em { margin-left: auto; font-style: normal; font-size: 11px; color: var(--sw-dim); font-variant-numeric: tabular-nums; }
+.swm-load__steps li.is-on { color: #fff; }
+.swm-load__steps li.is-on em { color: #cfe0ff; }
+.swm-load__steps li.is-done { color: var(--sw-text); }
+.swm-load__dot {
+  flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 700;
+  border: 1.5px solid rgba(255, 255, 255, .18); color: #05070c;
+}
+.swm-load__steps li.is-on .swm-load__dot { border-color: #cfe0ff; border-top-color: transparent; animation: swm-spin .8s linear infinite; }
+.swm-load__steps li.is-done .swm-load__dot { background: var(--sw-win); border-color: var(--sw-win); box-shadow: 0 0 10px rgba(93, 255, 176, .5); }
+.swm-load__note { margin: 0; font-size: 12px; color: var(--sw-dim); }
+.swm__err { color: #ff8a9b; max-width: 560px; text-align: center; line-height: 1.45; }
+
+/* нижняя панель */
+.swm__bar {
+  position: absolute; left: 20px; right: 20px; bottom: 18px; display: flex; align-items: center; gap: 14px; padding: 10px 14px;
+  background: var(--sw-glass); border: 1px solid var(--sw-edge); border-radius: 16px; backdrop-filter: blur(14px);
+  animation: swm-up .6s .35s both cubic-bezier(.2, .7, .2, 1);
+}
+.swm__play {
+  flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: #05070c;
+  background: linear-gradient(135deg, var(--sw-t), #fff 50%, var(--sw-ct)); border: 0;
+  box-shadow: 0 0 22px rgba(150, 190, 255, .35); transition: transform .15s, box-shadow .15s;
+}
+.swm__play:hover { transform: scale(1.06); box-shadow: 0 0 30px rgba(150, 190, 255, .55); }
+.swm__play svg { width: 16px; height: 16px; fill: currentColor; }
+.swm__track { position: relative; flex: 1; min-width: 160px; height: 44px; }
+.swm__hist { position: absolute; inset: 2px 0; width: 100%; height: calc(100% - 4px); }
+.swm__hist .k { fill: var(--sw-kill); opacity: .75; }
+.swm__hist .d { fill: var(--sw-death); opacity: .7; }
+.swm__fill {
+  position: absolute; left: 0; top: 50%; height: 2px; margin-top: -1px; pointer-events: none;
+  background: linear-gradient(90deg, var(--sw-t), #fff, var(--sw-ct)); box-shadow: 0 0 10px rgba(160, 200, 255, .7);
+}
+.swm__track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; background: rgba(255, 255, 255, .1); }
+.swm__track input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.swm__len { font-size: 12px; color: var(--sw-dim); font-variant-numeric: tabular-nums; }
+.swm-seg { display: flex; padding: 3px; gap: 2px; border-radius: 10px; background: rgba(255, 255, 255, .04); border: 1px solid var(--sw-edge); }
+.swm-seg button {
+  padding: 5px 10px; border-radius: 7px; border: 0; background: transparent; color: var(--sw-dim); font-size: 12px; font-weight: 600; white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+.swm-seg button:hover { color: var(--sw-text); }
+.swm-seg button.is-on { background: rgba(255, 255, 255, .1); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+.swm-seg button.swm-seg--2.is-on { color: var(--sw-t); }
+.swm-seg button.swm-seg--3.is-on { color: var(--sw-ct); }
+.swm__home {
+  flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--sw-dim);
+  background: rgba(255, 255, 255, .04); border: 1px solid var(--sw-edge); transition: color .15s;
+}
+.swm__home:hover { color: #fff; }
+.swm__home svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+
+@media (max-width: 1100px) {
+  .swm__bar { flex-wrap: wrap; }
+  .swm__track { order: -1; flex-basis: 100%; }
+  .swm__rounds { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .swm, .swm__title, .swm__clock, .swm__rounds, .swm__bar, .swm__tip, .swm-load, .swm-load__orbit, .swm-load__ring::before { animation: none; }
+}
