@@ -1,0 +1,146 @@
+// Звуковая дорожка «Бодикам»: выстрелы игрока и соперников по тикам демки, звуки — WAV из файлов CS2.
+// argv: <dataDir> <soundsDir> <startTick> <endTick> <out.wav>
+// dataDir — вывод scripts/bodycam.cjs (cam.json, players.json, vm_events.json);
+// soundsDir — папка, куда Source 2 Viewer выгрузил sounds/weapons/... (см. src-tauri/src/bodycam.rs).
+// Свои выстрелы — близкий звук AK по центру; соперники — «дальний» звук их оружия: тише с расстоянием,
+// с задержкой звука (343 м/с) и панорамой по направлению относительно камеры.
+const fs = require("fs");
+const path = require("path");
+
+const RATE = 44100;
+const TICK = 64;
+const UNIT_M = 0.0254; // юнит Source ≈ дюйм
+// свои выстрелы — близкий звук своего оружия. Ключ — classname из демки без weapon_ (M4A4 в CS2 — weapon_m4a1)
+const n = (dir, base, k) => Array.from({ length: k }, (_, i) => `${dir}/${base}_0${i + 1}`);
+const OWN = {
+  ak47: n("ak47", "ak47", 4), deagle: n("deagle", "deagle", 2), glock: n("glock18", "glock", 2), hkp2000: n("hkp2000", "hkp2000", 3),
+  usp_silencer: n("usp", "usp", 3), p250: ["p250/p250_01"], fiveseven: ["fiveseven/fiveseven_01"], tec9: ["tec9/tec9_02"],
+  cz75a: n("cz75a", "cz75", 3), revolver: ["revolver/revolver-1_01"], elite: n("elite", "elites", 4),
+  m4a1: n("m4a1", "m4a1", 4), m4a1_silencer: ["m4a1/m4a1_silencer_01"], famas: n("famas", "famas", 3), galilar: n("galilar", "galil", 4),
+  aug: n("aug", "aug", 4), sg556: n("sg556", "sg556", 4), awp: n("awp", "awp", 2), ssg08: ["ssg08/ssg08_01"],
+  scar20: n("scar20", "scar20", 3), g3sg1: n("g3sg1", "g3sg1", 3), mac10: n("mac10", "mac10", 2), mp9: n("mp9", "mp9", 4),
+  mp7: n("mp7", "mp7", 4), mp5sd: ["mp5/mp5_01"], ump45: ["ump45/ump45_02"], p90: n("p90", "p90", 2), bizon: n("bizon", "bizon", 2),
+  nova: ["nova/nova-1"], xm1014: ["xm1014/xm1014-1"], sawedoff: ["sawedoff/sawedoff-1"], mag7: n("mag7", "mag7", 2),
+  m249: n("m249", "m249", 3), negev: n("negev", "negev", 2),
+};
+const PISTOLS = ["deagle", "desert eagle", "glock", "usp", "p2000", "hkp2000", "p250", "five-seven", "fiveseven", "tec-9", "tec9", "cz75", "elite", "dual berettas", "r8", "revolver"];
+const ownKind = (w) => {
+  const k = String(w || "").toLowerCase().replace(/^weapon_/, "");
+  if (OWN[k]) return k;
+  return PISTOLS.some((p) => k.includes(p)) ? "deagle" : "ak47";
+};
+// оружие соперника (как в демке) → дальний звук; чего нет — звучит как AK издалека
+const DISTANT = {
+  "AK-47": "ak47/ak47_distant", "M4A4": "m4a1/m4a1_distant_01", "M4A1-S": "m4a1/m4a1_silencer_01", "AWP": "awp/awp_distant",
+  "Desert Eagle": "deagle/deagle-1-distant", "USP-S": "usp/usp_01", "Glock-18": "glock18/glock18-1-distant", "P2000": "hkp2000/hkp2000-1-distant",
+  "FAMAS": "famas/famas_distant_01", "Galil AR": "galilar/galil_distant", "SSG 08": "ssg08/ssg08_distant", "AUG": "aug/aug_distant",
+  "SG 553": "sg556/sg556_distant", "MP9": "mp9/mp9-1-distant", "MAC-10": "mac10/mac10-1-distant", "MP7": "mp7/mp7-1-distant",
+  "UMP-45": "ump45/ump45-1-distant", "P90": "p90/p90-1-distant", "PP-Bizon": "bizon/bizon-1-distant", "P250": "p250/p250_distant_01",
+  "Five-SeveN": "fiveseven/fiveseven-1-distant", "Tec-9": "tec9/tec9_distant_01", "CZ75-Auto": "cz75a/cz75a-1-distant",
+  "Dual Berettas": "elite/elite-1-distant", "R8 Revolver": "revolver/revolver-1_distant", "Nova": "nova/nova-1-distant",
+  "MAG-7": "mag7/mag7_distant_01", "Sawed-Off": "sawedoff/sawedoff-1-distant", "Negev": "negev/negev-1-distant", "M249": "m249/m249-1-distant",
+  "SCAR-20": "scar20/scar20_distant_01", "G3SG1": "g3sg1/g3sg1_distant_01",
+};
+// всё, что надо выгрузить из pak01 (Rust берёт список отсюда: node bodycam_audio.cjs --list)
+const ALL = [...Object.values(OWN).flat(), ...new Set(Object.values(DISTANT))];
+
+// WAV PCM 16 бит → [левый, правый] Float32Array на RATE (другую частоту грубо пересэмплируем)
+function readWav(file) {
+  const b = fs.readFileSync(file);
+  let p = 12, fmt = null, data = null;
+  while (p + 8 <= b.length) {
+    const id = b.toString("ascii", p, p + 4), len = b.readUInt32LE(p + 4);
+    if (id === "fmt ") fmt = { ch: b.readUInt16LE(p + 10), rate: b.readUInt32LE(p + 12), bits: b.readUInt16LE(p + 22) };
+    if (id === "data") data = b.subarray(p + 8, Math.min(b.length, p + 8 + len));
+    p += 8 + len + (len & 1);
+  }
+  if (!fmt || !data || fmt.bits !== 16) return null;
+  const n = Math.floor(data.length / 2 / fmt.ch);
+  const k = fmt.rate / RATE, m = Math.floor(n / k);
+  const L = new Float32Array(m), R = new Float32Array(m);
+  for (let i = 0; i < m; i++) {
+    const j = Math.min(n - 1, Math.floor(i * k));
+    L[i] = data.readInt16LE(j * fmt.ch * 2) / 32768;
+    R[i] = fmt.ch > 1 ? data.readInt16LE((j * fmt.ch + 1) * 2) / 32768 : L[i];
+  }
+  return [L, R];
+}
+
+if (process.argv[2] === "--list") {
+  process.stdout.write(ALL.map((s) => `sounds/weapons/${s}.vsnd_c`).join(","));
+  process.exit(0);
+}
+
+try {
+  const [dataDir, soundsDir, a, b, out] = process.argv.slice(2);
+  const start = Number(a), end = Number(b);
+  const len = Math.ceil(((end - start) / TICK + 0.5) * RATE);
+  const L = new Float32Array(len), R = new Float32Array(len);
+  const cache = new Map();
+  const snd = (key) => {
+    if (!cache.has(key)) {
+      const f = path.join(soundsDir, "sounds", "weapons", key + ".wav");
+      cache.set(key, fs.existsSync(f) ? readWav(f) : null);
+    }
+    return cache.get(key);
+  };
+  const put = (s, t, gl, gr) => {
+    if (!s) return;
+    const at = Math.round(t * RATE);
+    for (let i = 0; i < s[0].length; i++) {
+      const j = at + i;
+      if (j < 0) continue;
+      if (j >= len) break;
+      L[j] += s[0][i] * gl; R[j] += s[1][i] * gr;
+    }
+  };
+
+  const cam = JSON.parse(fs.readFileSync(path.join(dataDir, "cam.json"), "utf8"));
+  const camAt = (t) => cam.reduce((best, r) => (Math.abs(r.tick - t) < Math.abs(best.tick - t) ? r : best), cam[0]);
+  const ev = JSON.parse(fs.readFileSync(path.join(dataDir, "vm_events.json"), "utf8"));
+  let own = 0, enemy = 0, v = 0;
+  // свои: звук того оружия, которое показывает модель в руках, чтобы звук совпал с кадром
+  for (const [t, w] of ev.fires || []) {
+    if (t < start - 32 || t > end) continue;
+    const set = OWN[ownKind(w)];
+    put(snd(set[v++ % set.length]), (t - start) / TICK, 0.85, 0.85);
+    own++;
+  }
+  const players = JSON.parse(fs.readFileSync(path.join(dataDir, "players.json"), "utf8"));
+  for (const p of players) {
+    const rows = new Map(p.rows.map((r) => [r.t, r]));
+    for (const t of p.fires || []) {
+      if (t < start - 64 || t > end) continue;
+      const r = rows.get(t) || p.rows.reduce((best, x) => (Math.abs(x.t - t) < Math.abs(best.t - t) ? x : best), p.rows[0]);
+      const c = camAt(t);
+      const dx = r.x - c.x, dy = r.y - c.y, dz = r.z + 64 - c.z;
+      const m = Math.max(1, Math.hypot(dx, dy, dz) * UNIT_M);
+      // справа/слева относительно взгляда: yaw в демке растёт против часовой
+      const rel = Math.atan2(dy, dx) - (c.yaw * Math.PI) / 180;
+      const pan = -Math.sin(rel); // +1 — справа
+      const g = Math.min(0.75, Math.max(0.06, 6 / m));
+      const key = DISTANT[r.w] || "ak47/ak47_distant";
+      put(snd(key), (t - start) / TICK + m / 343, g * Math.min(1, 1 - pan * 0.6), g * Math.min(1, 1 + pan * 0.6));
+      enemy++;
+    }
+  }
+
+  // микрофон нательной камеры: мягкий перегруз на громком
+  const pcm = Buffer.alloc(len * 4);
+  const drive = 1.6, norm = Math.tanh(drive);
+  const sat = (x) => Math.round(Math.max(-1, Math.min(1, Math.tanh(x * drive) / norm)) * 32000);
+  for (let i = 0; i < len; i++) {
+    pcm.writeInt16LE(sat(L[i]), i * 4);
+    pcm.writeInt16LE(sat(R[i]), i * 4 + 2);
+  }
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8);
+  h.write("fmt ", 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22);
+  h.writeUInt32LE(RATE, 24); h.writeUInt32LE(RATE * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34);
+  h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  fs.writeFileSync(out, Buffer.concat([h, pcm]));
+  process.stdout.write(JSON.stringify({ own, enemy, missing: [...cache].filter(([, s]) => !s).map(([k]) => k) }));
+} catch (e) {
+  process.stderr.write(String(e && e.message ? e.message : e));
+  process.exit(1);
+}

@@ -1,3 +1,4 @@
+mod bodycam;
 mod faceit;
 mod lobby;
 mod ice;
@@ -57,6 +58,9 @@ pub fn run() {
       render::parse_hud,
       render::parse_cam,
       render::parse_cine,
+      bodycam::bodycam_status,
+      bodycam::bodycam_render,
+      bodycam::bodycam_cancel,
       scene3d::scene_map,
       scene3d::scene_players,
       scene3d::scene_grenades,

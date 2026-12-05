@@ -14,6 +14,7 @@ import { MusicPanel, MUSIC_DEFAULT, renderLyricFrames, chorusDrops, alignChorusT
 import { orbitPath, tailPath } from "../features/demo/cine";
 import Scene3DButton from "../features/scene3d/Scene3DButton";
 import SwarmButton from "../features/scene3d/SwarmButton";
+import Bodycam from "../features/bodycam/Bodycam";
 import { lyricStyle } from "../features/music/lyricStyles";
 import { MatchDossier, infoSummary, mapName, mapTint } from "../features/match/dossier";
 import { drawCard } from "../features/match/card";
@@ -47,10 +48,11 @@ import { version as APP_VERSION } from "../../package.json";
 
 import { tr, trError, getLang, setLang, useLang } from "../i18n";
 // «Эдит» — режим вкладки «Демо» (переключатель «Клипы / Эдит»): трек и видео у них общие
-const TABS = ["Главная", "Демо", "Архив", "Хайлайты", "Профиль", "FPS", "Настройки"];
+const TABS = ["Главная", "Демо", "Бодикам", "Архив", "Хайлайты", "Профиль", "FPS", "Настройки"];
 const PROFILE_TAB = TABS.indexOf("Профиль");
 const HOME_TAB = TABS.indexOf("Главная");
 const DEMO_TAB = TABS.indexOf("Демо");
+const BODYCAM_TAB = TABS.indexOf("Бодикам");
 const ARCHIVE_TAB = TABS.indexOf("Архив");
 const HIGHLIGHTS_TAB = TABS.indexOf("Хайлайты");
 const SETTINGS_TAB = TABS.indexOf("Настройки");
@@ -59,6 +61,7 @@ const FPS_TAB = TABS.indexOf("FPS");
 const TAB_ICONS = {
   "Главная": "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
   "Демо": "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM10 9l5 3-5 3z",
+  "Бодикам": "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM16.5 7.2v.1",
   "Архив": "M3 5h18v4H3zM5 9v10h14V9M10 13h4",
   "Хайлайты": "M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z",
   "Профиль": "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4-6 8-6s7 2 8 6",
@@ -400,7 +403,9 @@ function Hint({ text, preview, float }) {
     const r = e.currentTarget.getBoundingClientRect();
     const w = pop.offsetWidth, h = pop.offsetHeight, m = 8;
     const left = r.left + r.width / 2 - w / 2;
-    const dx = Math.min(Math.max(left, m), window.innerWidth - w - m) - left;
+    // слева край — не окно, а начало контента: иначе окошко уходит под боковую панель
+    const minL = (e.currentTarget.closest("main")?.getBoundingClientRect().left ?? 0) + m;
+    const dx = Math.min(Math.max(left, minL), window.innerWidth - w - m) - left;
     // сверху мешают шапка и полоса шагов, снизу — прилипшая панель «Назад / Далее»
     const header = stickyTop();
     const footer = document.querySelector(".wz-nav")?.getBoundingClientRect().top ?? window.innerHeight;
@@ -1898,6 +1903,14 @@ const voicePayload = useMemo(() => {
               setStudioTab("sound");
               requestAnimationFrame(() => document.querySelector(".studio--edit")?.scrollIntoView({ behavior: "smooth", block: "start" }));
             }} />
+        </main>
+      ) : tab === BODYCAM_TAB ? (
+        <main className="grid" key="bodycam">
+          <Bodycam Frame={Frame} Hint={Hint} Slider={Slider} Toggle={Toggle}
+            demo={demo} info={info || (demo && cachedInfo(demo.path)) || null} players={players} playerId={playerId} setPlayerId={setPlayerId}
+            clips={myClips} archive={archive} onOpenDemo={loadPath} onPickFile={pickFile} paths={paths} fov={fov}
+            demoTitle={demoTitle} opening={switching || parsing}
+            onOpenClip={(file) => { setOpenClip(file); setTab(HIGHLIGHTS_TAB); }} />
         </main>
       ) : tab === HIGHLIGHTS_TAB ? (
         <main className="grid" key={tab}>

@@ -133,6 +133,12 @@ fn gpus() -> &'static Vec<Gpu> {
     })
 }
 
+// Самая «большая» видеокарта и её память в ГБ (для требований рендера в Unreal Engine)
+pub(crate) fn main_gpu() -> Option<(String, f64)> {
+    let g = gpus().iter().filter(|g| g.vram.is_some()).max_by_key(|g| g.vram)?;
+    Some((g.name.clone(), g.vram? as f64 / GB))
+}
+
 // Запись чаще этого (или «Мега-качество» — кадр вчетверо больше) на видеокарте меньше LOW_VRAM_GB
 // уже рискованна: CS2, HLAE и кодировщик делят память, и игра молча вылетает в начале клипа
 // (так было на RTX 3050 Laptop 4 ГБ: 240 fps × плавность 3 = 720 к/с)

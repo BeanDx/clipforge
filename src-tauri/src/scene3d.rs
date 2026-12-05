@@ -12,10 +12,10 @@ use crate::render::no_window;
 
 // Скачивание CLI и выгрузка — по одной за раз: иначе два открытия окна (или двойной запуск эффекта
 // в dev-режиме React) качают один и тот же архив одновременно
-static BUSY: Mutex<()> = Mutex::new(());
+pub(crate) static BUSY: Mutex<()> = Mutex::new(());
 
 // версия зафиксирована: формат CLI и экспорта меняется между релизами
-const S2V_VERSION: &str = "20.1";
+pub(crate) const S2V_VERSION: &str = "20.1";
 // версия сжатия карты (scripts/slim-map.cjs): поменялась — выгруженные карты пересобираются
 const SLIM_VERSION: u32 = 4; // 4: цвета материалов в вершинах
 
@@ -28,7 +28,7 @@ fn cli_dir() -> PathBuf {
     base().join("s2v").join(S2V_VERSION)
 }
 
-fn ensure_cli(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn ensure_cli(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = cli_dir();
     let exe = dir.join("Source2Viewer-CLI.exe");
     if exe.is_file() { return Ok(exe); }
@@ -47,7 +47,7 @@ fn ensure_cli(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 // cs2.exe → game\csgo
-fn csgo_dir(cs2: &str) -> Option<PathBuf> {
+pub(crate) fn csgo_dir(cs2: &str) -> Option<PathBuf> {
     let game = Path::new(cs2).parent()?.parent()?.parent()?;
     let d = game.join("csgo");
     d.is_dir().then_some(d)
