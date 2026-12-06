@@ -619,6 +619,148 @@
     "shoot": "animation/anims/viewmodel/rifle/rifle_negev/shoot1_negev.vnmclip_c",
     "reload": "animation/anims/viewmodel/rifle/rifle_negev/reload_negev.vnmclip_c"
    }
+  },
+  {
+   "key": "hegrenade",
+   "demo": [
+    "High Explosive Grenade",
+    "HE Grenade"
+   ],
+   "cls": "nade",
+   "model": "weapons/models/grenade/hegrenade/weapon_hegrenade.vmdl_c",
+   "clips": {
+    "idle": "idle_hegrenade",
+    "draw": "draw_hegrenade",
+    "shoot": "throw_overhand_hegrenade",
+    "reload": "pullpin_hegrenade"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/grenade/grenade_hegrenade/idle_hegrenade.vnmclip_c",
+    "draw": "animation/anims/viewmodel/grenade/grenade_hegrenade/draw_hegrenade.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/grenade/grenade_hegrenade/throw_overhand_hegrenade.vnmclip_c",
+    "reload": "animation/anims/viewmodel/grenade/grenade_hegrenade/pullpin_hegrenade.vnmclip_c"
+   }
+  },
+  {
+   "key": "flashbang",
+   "demo": [
+    "Flashbang"
+   ],
+   "cls": "nade",
+   "model": "weapons/models/grenade/flashbang/weapon_flashbang.vmdl_c",
+   "clips": {
+    "idle": "idle_flashbang",
+    "draw": "draw_flashbang",
+    "shoot": "throw_overhand_flashbang",
+    "reload": "pullpin_flashbang"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/grenade/grenade_flashbang/idle_flashbang.vnmclip_c",
+    "draw": "animation/anims/viewmodel/grenade/grenade_flashbang/draw_flashbang.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/grenade/grenade_flashbang/throw_overhand_flashbang.vnmclip_c",
+    "reload": "animation/anims/viewmodel/grenade/grenade_flashbang/pullpin_flashbang.vnmclip_c"
+   }
+  },
+  {
+   "key": "smokegrenade",
+   "demo": [
+    "Smoke Grenade"
+   ],
+   "cls": "nade",
+   "model": "weapons/models/grenade/smokegrenade/weapon_smokegrenade.vmdl_c",
+   "clips": {
+    "idle": "idle_smoke",
+    "draw": "draw_smoke",
+    "shoot": "throw_overhand_smoke",
+    "reload": "pullpin_smoke"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/grenade/grenade_smokegrenade/idle_smoke.vnmclip_c",
+    "draw": "animation/anims/viewmodel/grenade/grenade_smokegrenade/draw_smoke.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/grenade/grenade_smokegrenade/throw_overhand_smoke.vnmclip_c",
+    "reload": "animation/anims/viewmodel/grenade/grenade_smokegrenade/pullpin_smoke.vnmclip_c"
+   }
+  },
+  {
+   "key": "molotov",
+   "demo": [
+    "Molotov"
+   ],
+   "cls": "nade",
+   "model": "weapons/models/grenade/molotov/weapon_molotov.vmdl_c",
+   "clips": {
+    "idle": "idle_molotov",
+    "draw": "draw_molotov",
+    "shoot": "throw_overhand_molotov",
+    "reload": "pullpin_molotov"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/grenade/grenade_molotov/idle_molotov.vnmclip_c",
+    "draw": "animation/anims/viewmodel/grenade/grenade_molotov/draw_molotov.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/grenade/grenade_molotov/throw_overhand_molotov.vnmclip_c",
+    "reload": "animation/anims/viewmodel/grenade/grenade_molotov/pullpin_molotov.vnmclip_c"
+   }
+  },
+  {
+   "key": "incgrenade",
+   "demo": [
+    "Incendiary Grenade"
+   ],
+   "cls": "nade",
+   "model": "weapons/models/grenade/incendiary/weapon_incendiarygrenade.vmdl_c",
+   "clips": {
+    "idle": "idle_incendiary",
+    "draw": "draw_incendiary",
+    "shoot": "throw_overhand_incendiary",
+    "reload": "pullpin_incendiary"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/grenade/grenade_incendiary/idle_incendiary.vnmclip_c",
+    "draw": "animation/anims/viewmodel/grenade/grenade_incendiary/draw_incendiary.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/grenade/grenade_incendiary/throw_overhand_incendiary.vnmclip_c",
+    "reload": "animation/anims/viewmodel/grenade/grenade_incendiary/pullpin_incendiary.vnmclip_c"
+   }
+  },
+  {
+   "key": "decoy",
+   "demo": [
+    "Decoy Grenade"
+   ],
+   "cls": "nade",
+   "model": "weapons/models/grenade/decoy/weapon_decoy.vmdl_c",
+   "clips": {
+    "idle": "idle_grenade",
+    "draw": "draw_grenade",
+    "shoot": "throw_overhand_grenade",
+    "reload": "pullpin_grenade"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/grenade/_default_grenade/idle_grenade.vnmclip_c",
+    "draw": "animation/anims/viewmodel/grenade/_default_grenade/draw_grenade.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/grenade/_default_grenade/throw_overhand_grenade.vnmclip_c",
+    "reload": "animation/anims/viewmodel/grenade/_default_grenade/pullpin_grenade.vnmclip_c"
+   }
+  },
+  {
+   "key": "c4",
+   "demo": [
+    "C4 Explosive",
+    "C4"
+   ],
+   "cls": "c4",
+   "model": "weapons/models/c4/weapon_c4.vmdl_c",
+   "clips": {
+    "idle": "idle_c4",
+    "draw": "draw_c4",
+    "shoot": "plant_c4",
+    "reload": "lookat01_c4"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/equipment/c4/idle_c4.vnmclip_c",
+    "draw": "animation/anims/viewmodel/equipment/c4/draw_c4.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/equipment/c4/plant_c4.vnmclip_c",
+    "reload": "animation/anims/viewmodel/equipment/c4/lookat01_c4.vnmclip_c"
+   }
   }
  ],
  "skipped": []

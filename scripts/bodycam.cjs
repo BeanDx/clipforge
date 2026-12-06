@@ -5,10 +5,13 @@
 //   players.json   — [{ name, rows: [{ t, x, y, z, yaw, pitch, alive, duck, w }], fires: [tick] }] — соперники
 //   vm_events.json — { weapon: [[tick, имя]], fires: [[tick, weapon_xxx]], reloads: [tick] } — руки игрока
 //   smokes.json    — [{ id, t0, t1, x, y, z }] — дым, который висит на отрезке
+//   nades.json     — [{ k: he|flash|smoke|molotov|incgrenade|decoy, p: [[tick, x, y, z]], det, x, y, z, end }] — полёт и разрыв
+//   bomb.json      — { plant: { t, x, y, z, yaw } | null, begin: [tick], explode: tick | null, defuse: tick | null }
+//   blind.json     — [[tick, секунд]] — когда игрока ослепила флешка
 // stdout: JSON { map, ticks, weapons: { имя: тиков }, enemies, smokes, fires }
 const fs = require("fs");
 const path = require("path");
-const { parseTicks, parseEvent, parseEvents, parseHeader } = require("@laihoe/demoparser2");
+const { parseTicks, parseEvent, parseEvents, parseHeader, parseGrenades } = require("@laihoe/demoparser2");
 
 // камера и игроки берутся с запасом: scene.py сглаживает движение и смотрит на соседние тики
 const PAD_BEFORE = 96, PAD_AFTER = 64;
@@ -63,6 +66,12 @@ try {
   let reloads = [];
   try { reloads = parseEvent(file, "weapon_reload", [], []).filter((e) => inRange(e.tick) && String(e.user_steamid) === String(me)).map((e) => e.tick); } catch { /* нет события */ }
   const weapon = mine.rows.map((r) => [r.tick, r.active_weapon_name || ""]);
+  // броски гранат игрока (клип броска) и начало установки бомбы (клип установки)
+  const NADE = /grenade|flashbang|molotov|incgrenade|decoy/;
+  const myThrows = parseEvent(file, "weapon_fire", [], []).filter((e) => inRange(e.tick) && String(e.user_steamid) === String(me) && NADE.test(e.weapon || ""))
+    .map((e) => [e.tick, e.weapon]);
+  const safeEv = (n, props = []) => { try { return parseEvent(file, n, props, []); } catch { return []; } };
+  const plants = safeEv("bomb_beginplant").filter((e) => inRange(e.tick) && String(e.user_steamid) === String(me)).map((e) => e.tick);
 
   // соперники: их видно в кадре, у них анимации бега и вспышки выстрелов
   const enemies = [...byId.values()].filter((p) => p.id !== String(me) && p.team && p.team !== mine.team);
@@ -85,17 +94,73 @@ try {
     smokes.push({ id: r.entityid, t0: r.tick, t1, x: r.x, y: r.y, z: r.z });
   }
 
+  // гранаты: полёт (parseGrenades, каждые 2 тика) + разрыв. Molotov и Incendiary — один класс снаряда,
+  // различаем по тому, что бросивший кидал последним
+  const KIND = { CSmokeGrenadeProjectile: "smoke", CMolotovProjectile: "molotov", CFlashbangProjectile: "flash", CHEGrenadeProjectile: "he", CDecoyProjectile: "decoy" };
+  const allThrows = safeEv("weapon_fire").filter((e) => /molotov|incgrenade/.test(e.weapon || ""));
+  const gr = parseGrenades(file).filter((r) => KIND[r.grenade_type] && r.x != null && r.tick >= from - 64 * 25 && r.tick <= to && r.tick % 2 === 0);
+  gr.sort((x, y) => x.tick - y.tick);
+  const byEnt = new Map(), nades = [];
+  for (const r of gr) {
+    let n = byEnt.get(r.grenade_entity_id);
+    if (!n || n.p[n.p.length - 1][0] < r.tick - 64) {
+      let k = KIND[r.grenade_type];
+      if (k === "molotov") {
+        const t = allThrows.filter((e) => String(e.user_steamid) === String(r.steamid) && e.tick <= r.tick).pop();
+        if (t && /incgrenade/.test(t.weapon)) k = "incgrenade";
+      }
+      n = { k, ent: r.grenade_entity_id, p: [] }; byEnt.set(r.grenade_entity_id, n); nades.push(n);
+    }
+    n.p.push([r.tick, +r.x.toFixed(1), +r.y.toFixed(1), +r.z.toFixed(1)]);
+  }
+  // разрыв: событие той же сущности после начала полёта; дым и огонь висят до «погасло»
+  const det = parseEvents(file, ["hegrenade_detonate", "flashbang_detonate", "smokegrenade_detonate", "smokegrenade_expired", "inferno_startburn", "inferno_expire", "decoy_started", "decoy_detonate"]);
+  const DET = { he: "hegrenade_detonate", flash: "flashbang_detonate", smoke: "smokegrenade_detonate", molotov: "inferno_startburn", incgrenade: "inferno_startburn", decoy: "decoy_started" };
+  const STOP = { smoke: "smokegrenade_expired", molotov: "inferno_expire", incgrenade: "inferno_expire", decoy: "decoy_detonate" };
+  for (const n of nades) {
+    const t0 = n.p[0][0];
+    // у огня entityid события — не снаряда, а пожара: ищем по месту и времени
+    const near = (q) => q.x != null && Math.hypot(q.x - n.p[n.p.length - 1][1], q.y - n.p[n.p.length - 1][2]) < 400;
+    const d = det.find((q) => q.event_name === DET[n.k] && q.tick >= t0 - 128 && q.tick <= t0 + 64 * 25 && (q.entityid === n.ent || near(q)));
+    if (d) {
+      n.det = d.tick; n.x = +d.x.toFixed(1); n.y = +d.y.toFixed(1); n.z = +d.z.toFixed(1);
+      const st = STOP[n.k] && det.find((q) => q.event_name === STOP[n.k] && q.tick >= d.tick && (q.entityid === d.entityid || (q.x === d.x && q.y === d.y)));
+      n.end = st ? st.tick : d.tick + (n.k === "smoke" ? 64 * 18 : n.k.endsWith("grenade") || n.k === "molotov" ? 64 * 7 : 32);
+      // снаряд исчезает в момент разрыва (дым и декой остаются лежать)
+      if (!["smoke", "decoy"].includes(n.k)) n.p = n.p.filter(([t]) => t <= d.tick);
+    }
+    delete n.ent;
+  }
+  const nadesIn = nades.filter((n) => n.p.length > 1 && Math.max(n.end || 0, n.p[n.p.length - 1][0]) >= from && n.p[0][0] <= to);
+
+  // бомба: место установки = ноги того, кто ставил, на тике установки
+  const planted = safeEv("bomb_planted", ["X", "Y", "Z", "yaw"]).filter((e) => e.tick <= to).pop() || null;
+  const roundStart = Math.max(0, ...safeEv("round_freeze_end").map((e) => e.tick).filter((t) => t <= start));
+  const plantOk = planted && planted.tick >= roundStart;
+  const after = (n) => (plantOk ? safeEv(n).find((e) => e.tick >= planted.tick && e.tick <= planted.tick + 64 * 60) : null);
+  const bomb = {
+    plant: plantOk ? { t: planted.tick, x: planted.user_X, y: planted.user_Y, z: planted.user_Z, yaw: planted.user_yaw ?? 0 } : null,
+    begin: plants,
+    explode: after("bomb_exploded")?.tick ?? null,
+    defuse: after("bomb_defused")?.tick ?? null,
+  };
+  const blind = safeEv("player_blind").filter((e) => inRange(e.tick) && String(e.user_steamid) === String(me) && e.blind_duration > 0.1)
+    .map((e) => [e.tick, +e.blind_duration.toFixed(2)]);
+
+  fs.writeFileSync(path.join(outDir, "nades.json"), JSON.stringify(nadesIn));
+  fs.writeFileSync(path.join(outDir, "bomb.json"), JSON.stringify(bomb));
+  fs.writeFileSync(path.join(outDir, "blind.json"), JSON.stringify(blind));
   fs.writeFileSync(path.join(outDir, "cam.json"), JSON.stringify(cam));
   fs.writeFileSync(path.join(outDir, "scope.json"), JSON.stringify(scope));
   fs.writeFileSync(path.join(outDir, "players.json"), JSON.stringify(players));
-  fs.writeFileSync(path.join(outDir, "vm_events.json"), JSON.stringify({ weapon, fires: myFires, reloads }));
+  fs.writeFileSync(path.join(outDir, "vm_events.json"), JSON.stringify({ weapon, fires: myFires, reloads, throws: myThrows, plants }));
   fs.writeFileSync(path.join(outDir, "smokes.json"), JSON.stringify(smokes));
 
   // сколько тиков игрок держал каждое оружие внутри самого отрезка — модель в руках пока только AK-47
   const weapons = {};
   for (const r of mine.rows) if (r.tick >= start && r.tick <= end) { const w = r.active_weapon_name || "?"; weapons[w] = (weapons[w] || 0) + 1; }
   process.stdout.write(JSON.stringify({
-    map, ticks: end - start, weapons, enemies: players.length, smokes: smokes.length,
+    map, ticks: end - start, weapons, enemies: players.length, smokes: smokes.length, nades: nadesIn.length, bomb: !!bomb.plant,
     fires: myFires.filter(([t]) => t >= start && t <= end).length,
   }));
 } catch (e) {

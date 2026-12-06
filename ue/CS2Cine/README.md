@@ -15,8 +15,8 @@
 - `Scripts/import_map.py`, `blend_mats.py` — карта в `/Game/Maps/Dust2`.
 - `Scripts/vm_import_batch.py`, `vm_import_any.py`, `vm_fixmat.py`, `anim_precise.py` — руки и оружие.
 - `Scripts/agent_import.py` — модель соперника.
-- `Scripts/build/vm` — выгрузка viewmodel из CS2: `build_all.sh` (Source 2 Viewer → `merge.js` → Blender `to_fbx2.py`),
+- `Scripts/build/vm` — выгрузка viewmodel из CS2: `build_all.sh` (Source 2 Viewer → `merge.cjs` → Blender `to_fbx2.py`),
   список пушек `weapons_plan.json`.
-- `Scripts/build/agent` — модель соперника: `merge2.js` → Blender `agent_fbx.py`.
+- `Scripts/build/agent` — модель соперника: `merge2.cjs` → Blender `agent_fbx.py`.
 
 Пути берутся от папки проекта и из переменных окружения (`CF_OUT`, `CF_VMSRC`, `CF_CS2`, `CF_BLENDER`, `CF_S2V`).

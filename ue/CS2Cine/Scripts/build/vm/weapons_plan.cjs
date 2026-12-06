@@ -1,5 +1,5 @@
 // План сборки viewmodel всех пушек CS2: модель + клипы idle/draw/shoot/reload из списка файлов pak01.
-// node weapons_plan.js <vpk_list.txt> > weapons_plan.json
+// node weapons_plan.cjs <vpk_list.txt> > weapons_plan.json
 // Каждая запись: key (имя модели в UE: vm_<key>), demo (названия оружия в демке), class (для запасной модели), model, clips.
 const fs = require("fs");
 const files = fs.readFileSync(process.argv[2], "utf8").split(/\r?\n/).map((l) => l.split(" ")[0]).filter(Boolean);
@@ -37,6 +37,16 @@ const W = [
   ["m249", "m249", "weapon_mach_m249", "rifle/rifle_m249", ["M249"], "rifle"],
   ["negev", "negev", "weapon_mach_negev", "rifle/rifle_negev", ["Negev"], "rifle"],
 ];
+// гранаты и C4: вместо выстрела — бросок (установка бомбы), вместо перезарядки — выдернуть чеку
+const NADES = [
+  ["hegrenade", "grenade/hegrenade", "weapon_hegrenade", "grenade/grenade_hegrenade", ["High Explosive Grenade", "HE Grenade"]],
+  ["flashbang", "grenade/flashbang", "weapon_flashbang", "grenade/grenade_flashbang", ["Flashbang"]],
+  ["smokegrenade", "grenade/smokegrenade", "weapon_smokegrenade", "grenade/grenade_smokegrenade", ["Smoke Grenade"]],
+  ["molotov", "grenade/molotov", "weapon_molotov", "grenade/grenade_molotov", ["Molotov"]],
+  ["incgrenade", "grenade/incendiary", "weapon_incendiarygrenade", "grenade/grenade_incendiary", ["Incendiary Grenade"]],
+  ["decoy", "grenade/decoy", "weapon_decoy", "grenade/_default_grenade", ["Decoy Grenade"]],
+  ["c4", "c4", "weapon_c4", "equipment/c4", ["C4 Explosive", "C4"]],
+];
 const plan = [], skipped = [];
 for (const [key, mdir, mfile, cdir, demo, cls] of W) {
   const model = `weapons/models/${mdir}/${mfile}.vmdl_c`;
@@ -53,5 +63,16 @@ for (const [key, mdir, mfile, cdir, demo, cls] of W) {
   const clips = { idle: pick("idle", ["idle1"]), draw: key === "usp_silencer" ? "draw_silenced_pistol" : pick("draw"), shoot: pick("shoot1", ["shoot"]), reload: pick("reload") };
   if (!files.includes(model) || Object.values(clips).some((c) => !c || !names.includes(c))) { skipped.push({ key, model: files.includes(model), clips, names }); continue; }
   plan.push({ key, demo, cls, model, clips, paths: Object.fromEntries(Object.entries(clips).map(([k, c]) => [k, pre + c + ".vnmclip_c"])) });
+}
+for (const [key, mdir, mfile, cdir, demo] of NADES) {
+  const model = `weapons/models/${mdir}/${mfile}.vmdl_c`;
+  const pre = `animation/anims/viewmodel/${cdir}/`;
+  const names = files.filter((f) => f.startsWith(pre) && f.endsWith(".vnmclip_c")).map((f) => f.slice(pre.length, -".vnmclip_c".length));
+  const one = (k) => names.find((n) => new RegExp(`^${k}_[a-z0-9]+$`).test(n)) || null;
+  const clips = key === "c4"
+    ? { idle: one("idle"), draw: one("draw"), shoot: one("plant"), reload: one("lookat01") }
+    : { idle: one("idle"), draw: one("draw"), shoot: one("throw_overhand"), reload: one("pullpin") };
+  if (!files.includes(model) || Object.values(clips).some((c) => !c)) { skipped.push({ key, model: files.includes(model), clips, names }); continue; }
+  plan.push({ key, demo, cls: key === "c4" ? "c4" : "nade", model, clips, paths: Object.fromEntries(Object.entries(clips).map(([k, c]) => [k, pre + c + ".vnmclip_c"])) });
 }
 process.stdout.write(JSON.stringify({ plan, skipped }, null, 1));

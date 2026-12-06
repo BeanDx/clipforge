@@ -1,5 +1,5 @@
 #!/bin/bash
-# Сборка viewmodel всех пушек из weapons_plan.json: выгрузка из CS2 (Source 2 Viewer) -> merge.js -> Blender -> vm_<key>.fbx
+# Сборка viewmodel всех пушек из weapons_plan.json: выгрузка из CS2 (Source 2 Viewer) -> merge.cjs -> Blender -> vm_<key>.fbx
 # Повторный запуск пропускает уже собранное (есть vm_<key>.fbx). bash build_all.sh [key ...]
 # Тяжёлые исходники (PNG, glTF, FBX) пишутся в CF_VMSRC (по умолчанию <проект>/Saved/viewmodel_src); рендеру нужны
 # только vm_*_clips.json, они копируются в %LOCALAPPDATA%/clipforge/viewmodel (оттуда их читает scene.py).
@@ -23,7 +23,7 @@ while IFS='|' read -r key model pi pd ps pr; do
     [ "$p" != "$model" ] && clips="$clips $n"
   done
   wpn=$(basename "$model" .vmdl_c)
-  node "$HERE/merge.js" "$V" "vm_$key.gltf" glove_fullfinger "$wpn" $clips > "vm_$key.merge.log" 2>&1 || { echo "$key: merge упал"; tail -3 "vm_$key.merge.log"; continue; }
+  node "$HERE/merge.cjs" "$V" "vm_$key.gltf" glove_fullfinger "$wpn" $clips > "vm_$key.merge.log" 2>&1 || { echo "$key: merge упал"; tail -3 "vm_$key.merge.log"; continue; }
   keep=""; grep -q "body_hd" "$wpn.gltf" || keep=1
   VMD="$V" VMN="vm_$key" VMCLIPS=$(echo $clips | tr ' ' ',') VMKEEP=$keep "$B" -b -P "$HERE/to_fbx2.py" > "vm_$key.fbx.log" 2>&1
   [ -f "vm_${key}_clips.json" ] && cp -f "vm_${key}_clips.json" "$RUN/"

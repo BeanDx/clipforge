@@ -210,8 +210,21 @@ def _zfov(t):
     return z
 ZF = [_zfov(T_FROM + f * TICK / FPS) for f in range(frames)]
 
-if lib.does_asset_exist(SEQ_DIR + "/Shot"): lib.delete_asset(SEQ_DIR + "/Shot")
-seq = tools.create_asset("Shot", SEQ_DIR, unreal.LevelSequence, unreal.LevelSequenceFactoryNew())
+# Старую секвенцию удаляем. Файл бывает ещё занят (только что закрылся прошлый рендер, антивирус): тогда ждём,
+# а если так и не отпустило — очищаем её саму, иначе рендер возьмёт старую сцену.
+seq = None
+for _ in range(10):
+    if not lib.does_asset_exist(SEQ_DIR + "/Shot"): break
+    if lib.delete_asset(SEQ_DIR + "/Shot"): break
+    time.sleep(1.0)
+if lib.does_asset_exist(SEQ_DIR + "/Shot"):
+    seq = unreal.load_asset(SEQ_DIR + "/Shot")
+    for b in list(seq.get_bindings()): b.remove()
+    for t in list(seq.get_tracks()): seq.remove_track(t)
+    unreal.log_warning("CF Shot: файл занят - секвенция очищена вместо пересоздания")
+else:
+    seq = tools.create_asset("Shot", SEQ_DIR, unreal.LevelSequence, unreal.LevelSequenceFactoryNew())
+if seq is None: raise RuntimeError("CF Shot: не удалось создать секвенцию")
 seq.set_display_rate(unreal.FrameRate(FPS, 1))
 seq.set_playback_start(0); seq.set_playback_end(frames)
 
@@ -336,12 +349,14 @@ if os.path.exists(_plan):
         if not lib.does_asset_exist(f"/Game/VM_vm_{k}/vm_{k}_Anim") or not os.path.exists(os.path.join(VMDIR, f"vm_{k}_clips.json")): continue
         c = w["clips"]
         WEAPONS[k] = dict(mesh=f"/Game/VM_vm_{k}/vm_{k}", anim=f"/Game/VM_vm_{k}/vm_{k}_Anim", clips=f"vm_{k}_clips.json",
-                          idle=c["idle"], shoot=c["shoot"], reload=c["reload"], draw=c["draw"])
+                          idle=c["idle"], shoot=c["shoot"], reload=c["reload"], draw=c["draw"], cls=w["cls"])
         for d in w["demo"]: ALIAS[d.lower()] = k
         ALIAS[CLASSNAME.get(k, k)] = k
         if w["cls"] == "pistol": PISTOL_KEYS.add(k)
-GUNS = tuple(k for k in WEAPONS if k != "knife")  # из чего летят трассеры и бывает вспышка
-# чего нет в WEAPONS — ближайшее по типу: пистолеты как Deagle, прочие пушки как AK, гранаты, C4 и Zeus — руки с ножом
+# гранаты и C4 (cls nade / c4): «выстрел» — бросок / установка бомбы, «перезарядка» — выдернуть чеку
+NADE_KEYS = {k for k, W in WEAPONS.items() if W.get("cls") in ("nade", "c4")}
+GUNS = tuple(k for k in WEAPONS if k != "knife" and k not in NADE_KEYS)  # из чего летят трассеры и бывает вспышка
+# чего нет в WEAPONS — ближайшее по типу: пистолеты как Deagle, прочие пушки как AK, гранаты, C4 и Zeus без моделей — руки с ножом
 PISTOLS = ("glock", "usp", "p2000", "hkp2000", "p250", "five-seven", "fiveseven", "tec-9", "tec9",
            "cz75", "elite", "dual berettas", "r8", "revolver")
 def wkey(name):
@@ -479,7 +494,19 @@ if os.environ.get("CF_VM", "1") == "1" and lib.does_asset_exist(WEAPONS["ak47"][
         if 0 <= f < frames and k in WEAPONS: events[k].append((f, WEAPONS[k]["shoot"]))
     for t in EV["reloads"]:
         f = fr_of(t)
-        if 0 <= f < frames and WEAPONS[wframe[f]]["reload"]: events[wframe[f]].append((f, WEAPONS[wframe[f]]["reload"]))
+        if 0 <= f < frames and WEAPONS[wframe[f]]["reload"] and wframe[f] not in NADE_KEYS: events[wframe[f]].append((f, WEAPONS[wframe[f]]["reload"]))
+    # бросок гранаты: чека выдёргивается заранее (длина клипа), бросок — на тике weapon_fire
+    for t, wn in EV.get("throws", []):
+        f = fr_of(t); k = wkey(wn)
+        if k not in NADE_KEYS or not 0 <= f < frames: continue
+        cl_ = json.load(open(os.path.join(VMDIR, WEAPONS[k]["clips"])))
+        pull = int(round(cl_["lengths"].get(WEAPONS[k]["reload"], 0) * FPS / cl_["fps"]))
+        if pull and f - pull >= 0 and wframe[f - pull] == k: events[k].append((f - pull, WEAPONS[k]["reload"]))
+        events[k].append((f, WEAPONS[k]["shoot"]))
+    # установка бомбы: клип plant_c4 с тика bomb_beginplant
+    for t in EV.get("plants", []):
+        f = fr_of(t)
+        if "c4" in NADE_KEYS and 0 <= f < frames: events["c4"].append((f, WEAPONS["c4"]["shoot"]))
     vm_rot = unreal.Rotator(roll=0.0, pitch=0.0, yaw=float(os.environ.get("CF_VM_YAW", "-90")))
     tick_res = seq.get_tick_resolution().numerator / max(1, seq.get_tick_resolution().denominator)
     vm_bind = {}
@@ -514,7 +541,7 @@ if os.environ.get("CF_VM", "1") == "1" and lib.does_asset_exist(WEAPONS["ak47"][
             sec = trk.add_section(); sec.set_range(s0, s1)
             prm = sec.get_editor_property("params"); prm.set_editor_property("animation", anim)
             off, ln = CL["offsets"][clip], CL["lengths"][clip]
-            if clip == W["idle"] and key not in ("ak47", "knife") and W["shoot"] in CL["offsets"] and os.environ.get("CF_VM_IDLE_SHOOT", "1") == "1":
+            if clip == W["idle"] and key not in ("ak47", "knife") and key not in NADE_KEYS and W["shoot"] in CL["offsets"] and os.environ.get("CF_VM_IDLE_SHOOT", "1") == "1":
                 off, ln = CL["offsets"][W["shoot"]], 1  # первый кадр выстрела = оружие в покое, обе руки на месте
             prm.set_editor_property("start_frame_offset", tk(off))
             prm.set_editor_property("end_frame_offset", tk(max(0, total - off - ln)))
@@ -729,9 +756,283 @@ if SMOKES and lib.does_asset_exist(SMOKE_MAT):
             put(b_, 0.0, CONST)
         unreal.log(f"CF smoke {si} at {c.x:.0f},{c.y:.0f},{c.z:.0f} frames {f0}..{f1}, fade {LEVELS} levels from {fs}")
 
+# ---- гранаты и бомба по демке: полёт моделей из CS2, разрывы HE, флешки, огонь молотова, C4 на точке ----
+# Модели — /Game/Nades/<ключ> (Scripts/nades_import.py), эффекты свои: свет, объёмные облачка (тот же VDB, что у смоков),
+# языки пламени — светящиеся карточки. CF_NADES (nades.json), CF_BOMB (bomb.json) — из scripts/bodycam.cjs.
+CONST, LIN = unreal.MovieSceneKeyInterpolation.CONSTANT, unreal.MovieSceneKeyInterpolation.LINEAR
+DR = unreal.MovieSceneTimeUnit.DISPLAY_RATE
+HIDDEN = (0.0, 0.0, -100000.0, 0.0, 0.0, 0.0, 0.001, 0.001, 0.001)
+reg = unreal.AssetRegistryHelpers.get_asset_registry()
+ue_pt = lambda x, y, z: unreal.Vector(y * S, x * S, z * S)
+
+def tchan(actor):
+    b = seq.add_possessable(actor)
+    sec = b.add_track(unreal.MovieScene3DTransformTrack).add_section(); sec.set_range(0, frames)
+    return sec.get_all_channels()
+
+def tkey(ch, f, vals, interp=CONST):
+    if not 0 <= f < frames: return
+    for i, v in enumerate(vals): ch[i].add_key(unreal.FrameNumber(f), float(v), 0.0, DR, interp)
+
+def merge(segs):
+    out = []
+    for a, b in sorted((max(0, a), min(frames, b)) for a, b in segs):
+        if b <= a: continue
+        if out and a <= out[-1][1]: out[-1] = (out[-1][0], max(out[-1][1], b))
+        else: out.append((a, b))
+    return out
+
+def light(tag, pos, segs, cd, radius, rgb, shadows=False):
+    """Точечный свет, который горит на отрезках кадров segs (остальное время унесён далеко)."""
+    segs = merge(segs)
+    if not segs: return
+    lt = eas.spawn_actor_from_class(unreal.PointLight, unreal.Vector(0, 0, -100000)); lt.set_actor_label("CF_Nade_L_" + tag)
+    c_ = lt.point_light_component
+    setp(c_, "mobility", unreal.ComponentMobility.MOVABLE)
+    setp(c_, "intensity_units", unreal.LightUnits.CANDELAS); setp(c_, "intensity", cd)
+    setp(c_, "attenuation_radius", radius); setp(c_, "source_radius", 10.0)
+    setp(c_, "light_color", unreal.Color(r=rgb[0], g=rgb[1], b=rgb[2], a=255)); setp(c_, "cast_shadows", shadows)
+    ch = tchan(lt)
+    on = (pos.x, pos.y, pos.z, 0, 0, 0, 1, 1, 1)
+    if segs[0][0] > 0: tkey(ch, 0, HIDDEN)
+    for a, b in segs:
+        tkey(ch, a, on)
+        if b < frames: tkey(ch, b, HIDDEN)
+
+def nade_meshes(key):
+    return sorted(str(a.package_name) for a in reg.get_assets_by_path(f"/Game/Nades/{key}", recursive=True)
+                  if str(a.asset_class_path.asset_name) in ("SkeletalMesh", "StaticMesh"))
+
+def spawn_model(key, tag, size_cm):
+    """Модель из CS2; масштаб — по самой длинной стороне первого меша (единицы glTF из Source 2 Viewer не угадываем)."""
+    paths = nade_meshes(key)
+    if not paths: return [], 1.0
+    acts, k = [], 1.0
+    for i, p in enumerate(paths):
+        m = unreal.load_asset(p)
+        if isinstance(m, unreal.SkeletalMesh):
+            a = eas.spawn_actor_from_class(unreal.SkeletalMeshActor, unreal.Vector(0, 0, -100000)); a.skeletal_mesh_component.set_skinned_asset_and_update(m, True)
+            comp = a.skeletal_mesh_component
+        else:
+            a = eas.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(0, 0, -100000)); a.static_mesh_component.set_static_mesh(m)
+            comp = a.static_mesh_component
+        setp(comp, "mobility", unreal.ComponentMobility.MOVABLE)
+        a.set_actor_label(f"CF_Nade_{tag}_{i}")
+        if i == 0:
+            ext = m.get_bounds().box_extent
+            k = size_cm / max(1e-3, 2 * max(ext.x, ext.y, ext.z))
+        acts.append(a)
+    return acts, k
+
+PUFF_MIS = {}
+def puff_mis(name, dens, amb, levels):
+    """Копии материала смока с убывающей плотностью: облако тает, переключая копии масштабом (как у смоков)."""
+    if name in PUFF_MIS: return PUFF_MIS[name]
+    base = "/Game/Materials/M_CS2SmokeVDB"
+    if not lib.does_asset_exist(base): PUFF_MIS[name] = []; return []
+    mel_ = unreal.MaterialEditingLibrary; out = []
+    for i in range(levels):
+        p = f"/Game/Materials/MI_{name}_{i:02d}"
+        if lib.does_asset_exist(p): lib.delete_asset(p)
+        mi = tools.create_asset(f"MI_{name}_{i:02d}", "/Game/Materials", unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        mel_.set_material_instance_parent(mi, unreal.load_asset(base))
+        mel_.set_material_instance_scalar_parameter_value(mi, "Density", dens * (1 - i / levels) ** 1.2)
+        mel_.set_material_instance_scalar_parameter_value(mi, "EdgeCut", 0.016 + 0.06 * (i / levels) ** 2)
+        mel_.set_material_instance_scalar_parameter_value(mi, "Ambient", amb)
+        lib.save_asset(p); out.append(mi)
+    PUFF_MIS[name] = out
+    return out
+
+def puff(tag, c, f0, grow, hold, fade, rxy, rz, mis):
+    """Объёмное облако: раскрывается за grow кадров, держится hold, тает за fade (по копиям mis)."""
+    if not mis: return
+    L = len(mis); fs = f0 + grow + hold
+    for li, mi in enumerate(mis):
+        a_, b_ = (f0, fs) if li == 0 else (fs + (li - 1) * fade // max(1, L - 1), fs + li * fade // max(1, L - 1))
+        if b_ <= 0 or a_ >= frames or b_ <= a_: continue
+        hv = eas.spawn_actor_from_class(unreal.HeterogeneousVolume, c); hv.set_actor_label(f"CF_Nade_P_{tag}_{li:02d}")
+        hc = hv.get_components_by_class(unreal.HeterogeneousVolumeComponent)[0]
+        hc.set_material(0, mi); setp(hc, "cast_shadow", True)
+        o, ext = hv.get_actor_bounds(False)
+        full = (rxy / max(1e-3, ext.x), rxy / max(1e-3, ext.y), rz / max(1e-3, ext.z))
+        ch = tchan(hv)
+        def g(f):
+            return 0.35 + 0.65 * (1 - (1 - min(1.0, max(0, f - f0) / max(1, grow))) ** 3) + 0.15 * max(0, f - fs) / max(1, fade)
+        def put(f, interp):
+            k = g(f); tkey(ch, f, (c.x, c.y, c.z + rz * 0.5 * k, 0, 0, 0, full[0] * k, full[1] * k, full[2] * k), interp)
+        tkey(ch, 0, HIDDEN)
+        a0 = max(0, a_)
+        for f in range(a0, min(b_ - 1, frames), 2): put(f, LIN)
+        if b_ - 1 > a0: put(b_ - 1, CONST)
+        if b_ < frames: tkey(ch, b_, HIDDEN)
+
+def fire_material():
+    P_ = "/Game/Bodycam/M_Fire"
+    if lib.does_asset_exist(P_): return unreal.load_asset(P_)
+    m = tools.create_asset("M_Fire", "/Game/Bodycam", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("two_sided", True)
+    M = unreal.MaterialEditingLibrary
+    def node(cls, x, y): return M.create_material_expression(m, cls, x, y)
+    def c1(v, x, y): n = node(unreal.MaterialExpressionConstant, x, y); n.set_editor_property("r", v); return n
+    def op(cls, a, b, x, y, ia="A", ib="B"):
+        n = node(cls, x, y); M.connect_material_expressions(a, "", n, ia); M.connect_material_expressions(b, "", n, ib); return n
+    uv = node(unreal.MaterialExpressionTextureCoordinate, -1400, 0)
+    u = node(unreal.MaterialExpressionComponentMask, -1200, -60); u.set_editor_property("r", True); u.set_editor_property("g", False); M.connect_material_expressions(uv, "", u, "")
+    v = node(unreal.MaterialExpressionComponentMask, -1200, 60); v.set_editor_property("r", False); v.set_editor_property("g", True); M.connect_material_expressions(uv, "", v, "")
+    # по ширине — колокол к краям карточки, по высоте — от основания (v=1) к кончику (v=0)
+    du = op(unreal.MaterialExpressionSubtract, u, c1(0.5, -1200, -160), -1000, -60)
+    au = node(unreal.MaterialExpressionAbs, -850, -60); M.connect_material_expressions(du, "", au, "")
+    wu = op(unreal.MaterialExpressionSubtract, c1(1.0, -850, -160), op(unreal.MaterialExpressionMultiply, au, c1(2.0, -850, 120), -700, -40), -550, -60)
+    fl = node(unreal.MaterialExpressionScalarParameter, -1200, 200)
+    fl.set_editor_property("parameter_name", "Flip"); fl.set_editor_property("default_value", 0.0)
+    vv = node(unreal.MaterialExpressionLinearInterpolate, -1000, 100)
+    M.connect_material_expressions(v, "", vv, "A")
+    M.connect_material_expressions(op(unreal.MaterialExpressionSubtract, c1(1.0, -1150, 300), v, -1050, 260), "", vv, "B")
+    M.connect_material_expressions(fl, "", vv, "Alpha")
+    shape = op(unreal.MaterialExpressionMultiply, op(unreal.MaterialExpressionPower, wu, c1(1.5, -550, 40), -400, -40, "Base", "Exp"),
+               op(unreal.MaterialExpressionPower, vv, c1(1.3, -850, 200), -700, 140, "Base", "Exp"), -250, 0)
+    # клубящийся шум, бегущий вверх
+    wp = node(unreal.MaterialExpressionWorldPosition, -1400, 450)
+    tm = node(unreal.MaterialExpressionTime, -1400, 560)
+    up = node(unreal.MaterialExpressionConstant3Vector, -1400, 650); up.set_editor_property("constant", unreal.LinearColor(0.0, 0.0, -120.0, 0.0))
+    pos = op(unreal.MaterialExpressionAdd, wp, op(unreal.MaterialExpressionMultiply, tm, up, -1200, 600), -1050, 500)
+    nz = node(unreal.MaterialExpressionNoise, -850, 500)
+    nz.set_editor_property("scale", 0.035); nz.set_editor_property("levels", 4); nz.set_editor_property("output_min", 0.0); nz.set_editor_property("output_max", 1.0)
+    nz.set_editor_property("turbulence", True)
+    M.connect_material_expressions(pos, "", nz, "Position")
+    mask = op(unreal.MaterialExpressionSubtract, op(unreal.MaterialExpressionMultiply, op(unreal.MaterialExpressionMultiply, shape, nz, -100, 200), c1(2.6, -100, 330), 50, 250), c1(0.35, 50, 380), 200, 300)
+    sat = node(unreal.MaterialExpressionSaturate, 350, 300); M.connect_material_expressions(mask, "", sat, "")
+    col = node(unreal.MaterialExpressionConstant3Vector, 350, 100); col.set_editor_property("constant", unreal.LinearColor(1.0, 0.38, 0.08, 1.0))
+    gl = node(unreal.MaterialExpressionScalarParameter, 350, 450); gl.set_editor_property("parameter_name", "Glow"); gl.set_editor_property("default_value", 25.0)
+    em = op(unreal.MaterialExpressionMultiply, op(unreal.MaterialExpressionMultiply, col, sat, 550, 200), gl, 750, 250)
+    M.connect_material_property(em, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    M.recompile_material(m); lib.save_asset(P_, False)
+    return m
+
+NADE_MODEL = {"he": ("hegrenade", 11.0), "flash": ("flashbang", 13.0), "smoke": ("smokegrenade", 14.0),
+              "molotov": ("molotov", 24.0), "incgrenade": ("incgrenade", 13.0), "decoy": ("decoy", 13.0)}
+NADES_F = os.environ.get("CF_NADES")
+if NADES_F and os.path.exists(NADES_F) and os.environ.get("CF_NADES_ON", "1") == "1":
+    rnd = random.Random(7)
+    plane = unreal.load_asset("/Engine/BasicShapes/Plane")
+    for ni, n in enumerate(json.load(open(NADES_F))):
+        k = n["k"]; p = n["p"]
+        # 1. полёт: позиция по тикам, вращение в воздухе; дым и декой остаются лежать до конца
+        mk, size = NADE_MODEL.get(k, (None, 0))
+        acts, sc = spawn_model(mk, f"{ni}_{k}", size) if mk else ([], 1.0)
+        if acts:
+            fa, fb = fr_of(p[0][0]), fr_of(p[-1][0])
+            stay = fr_of(n.get("end", p[-1][0])) if k in ("smoke", "decoy") else fb
+            def pos_at(t):
+                if t <= p[0][0]: return p[0][1:]
+                for (t1, *a), (t2, *b) in zip(p, p[1:]):
+                    if t1 <= t <= t2:
+                        q = (t - t1) / max(1, t2 - t1); return [a[i] + (b[i] - a[i]) * q for i in range(3)]
+                return p[-1][1:]
+            for a in acts:
+                ch = tchan(a)
+                if fa > 0: tkey(ch, 0, HIDDEN)
+                spin, prev = 0.0, None
+                for f in range(max(0, fa), min(frames, stay + 1)):
+                    t = T_FROM + f * TICK / FPS
+                    x, y, z = pos_at(t)
+                    if prev is not None and f <= fb: spin += math.hypot(x - prev[0], y - prev[1]) * 4.0  # катится/кувыркается по пройденному пути
+                    prev = (x, y, z); c = ue_pt(x, y, z)
+                    tkey(ch, f, (c.x, c.y, c.z, 0.0, spin % 360.0, 0.0, sc, sc, sc), LIN)
+                if stay + 1 < frames: tkey(ch, stay + 1, HIDDEN)
+        if "det" not in n: continue
+        fd = fr_of(n["det"]); fe = fr_of(n["end"]); c = ue_pt(n["x"], n["y"], n["z"])
+        if fe < 0 or fd >= frames: continue
+        # 2. разрыв
+        if k == "he":
+            light(f"{ni}_he1", c + unreal.Vector(0, 0, 40), [(fd, fd + 2)], 600.0, 2200.0, (255, 210, 150), True)
+            light(f"{ni}_he2", c + unreal.Vector(0, 0, 60), [(fd + 2, fd + 6)], 90.0, 1600.0, (255, 150, 70))
+            puff(f"{ni}_he", c, fd, int(0.15 * FPS), int(0.15 * FPS), int(1.0 * FPS), 110.0, 85.0, puff_mis("PuffHE", 0.35, 0.12, 8))
+        elif k == "flash":
+            light(f"{ni}_fl1", c, [(fd, fd + 2)], 2500.0, 3000.0, (255, 255, 255), True)
+            light(f"{ni}_fl2", c, [(fd + 2, fd + 4)], 300.0, 2000.0, (240, 245, 255))
+            puff(f"{ni}_fl", c, fd, int(0.15 * FPS), int(0.2 * FPS), int(1.0 * FPS), 90.0, 80.0, puff_mis("PuffFlash", 0.12, 0.45, 5))
+        elif k in ("molotov", "incgrenade"):
+            mat = fire_material()
+            R = 170.0 * S
+            grow_f = int(1.2 * FPS)
+            NC = int(os.environ.get("CF_FIRE_CARDS", "16"))
+            for ci in range(NC):
+                r_ = R * math.sqrt(rnd.random()); a_ = rnd.random() * 2 * math.pi
+                h = rnd.uniform(70.0, 140.0); w = h * rnd.uniform(0.7, 1.0)
+                fa_ = fd + int(grow_f * r_ / R)
+                pc = unreal.Vector(c.x + math.cos(a_) * r_, c.y + math.sin(a_) * r_, c.z + h / 2 - 5)
+                yw = rnd.uniform(0, 180)
+                for cross in (0.0, 90.0):
+                    cd_ = eas.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(0, 0, -100000)); cd_.set_actor_label(f"CF_Nade_F_{ni}_{ci}_{int(cross)}")
+                    smc = cd_.static_mesh_component; smc.set_static_mesh(plane); smc.set_material(0, mat)
+                    setp(smc, "mobility", unreal.ComponentMobility.MOVABLE); setp(smc, "cast_shadow", False)
+                    ch = tchan(cd_)
+                    rot = (90.0, 0.0, yw + cross)
+                    def put(f, kk, interp=LIN):
+                        tkey(ch, f, (pc.x, pc.y, c.z + h * kk / 2 - 5, rot[0], rot[1], rot[2], w / 100.0 * max(kk, 0.05), h / 100.0 * max(kk, 0.05), 1.0), interp)
+                    tkey(ch, 0, HIDDEN)
+                    put(max(0, fa_), 0.2); put(fa_ + 8, 1.0); put(fe - int(1.0 * FPS), 1.0); put(fe, 0.05, CONST)
+                    if fe + 1 < frames: tkey(ch, fe + 1, HIDDEN)
+            # мерцающий свет: два источника, по очереди
+            fl_a = [(f, f + 3) for f in range(fd, fe, 6)]; fl_b = [(f + 3, f + 6) for f in range(fd, fe, 6)]
+            light(f"{ni}_fire1", c + unreal.Vector(0, 0, 80), fl_a, 45.0, 1400.0, (255, 140, 50), True)
+            light(f"{ni}_fire2", c + unreal.Vector(0, 0, 70), fl_b, 30.0, 1300.0, (255, 120, 40), True)
+            puff(f"{ni}_firesm", c + unreal.Vector(0, 0, 150), fd + grow_f, int(0.5 * FPS), max(1, fe - fd - grow_f - int(2 * FPS)), int(2 * FPS), R * 0.8, 260.0, puff_mis("PuffFire", 0.08, 0.2, 6))
+        unreal.log(f"CF nade {ni} {k}: flight {fr_of(p[0][0])}..{fr_of(p[-1][0])}, det {fd}..{fe}, model {bool(acts)}")
+
+BOMB_F = os.environ.get("CF_BOMB")
+if BOMB_F and os.path.exists(BOMB_F):
+    bomb = json.load(open(BOMB_F))
+    pl_ = bomb.get("plant")
+    if pl_:
+        fp = fr_of(pl_["t"])
+        fx = fr_of(bomb["explode"]) if bomb.get("explode") else None
+        fend = fx if fx is not None else frames
+        if fp < frames and fend > 0:
+            c = ue_pt(pl_["x"], pl_["y"], pl_["z"])
+            acts, sc = spawn_model("c4", "c4", float(os.environ.get("CF_C4_SIZE", "30")))
+            # точка установки — пол под ногами, а центр модели посередине корпуса: поднимаем на полвысоты
+            lift = 0.0
+            if acts:
+                bb = unreal.load_asset(nade_meshes("c4")[0]).get_bounds()
+                lift = (bb.box_extent.z - bb.origin.z) * sc
+            for a in acts:
+                ch = tchan(a)
+                if fp > 0: tkey(ch, 0, HIDDEN)
+                tkey(ch, max(0, fp), (c.x, c.y, c.z + lift + float(os.environ.get("CF_C4_Z", "0")), float(os.environ.get("CF_C4_ROLL", "0")), float(os.environ.get("CF_C4_PITCH", "0")), 90.0 - pl_["yaw"], sc, sc, sc))
+                if fend < frames: tkey(ch, fend, HIDDEN)
+            # красный диод: пищит всё чаще (таймер 40 с), после дефьюза гаснет
+            stop = fr_of(bomb["defuse"]) if bomb.get("defuse") else fend
+            beeps, t = [], pl_["t"]
+            T_END = pl_["t"] + 40 * TICK
+            while t < min(T_END, T_FROM + frames * TICK / FPS + TICK):
+                f = fr_of(t)
+                if f >= stop: break
+                beeps.append((f, f + 2))
+                rem = (T_END - t) / TICK
+                t += (0.12 + 0.88 * min(1.0, rem / 32.0)) * TICK
+            light("c4led", c + unreal.Vector(0, 0, 9), beeps, 3.0, 160.0, (255, 25, 20))
+            if fx is not None and 0 <= fx < frames:
+                light("c4x1", c + unreal.Vector(0, 0, 150), [(fx, fx + 3)], 6000.0, 7000.0, (255, 220, 170), True)
+                light("c4x2", c + unreal.Vector(0, 0, 250), [(fx + 3, fx + 12)], 900.0, 5000.0, (255, 140, 60), True)
+                puff("c4x", c, fx, int(0.4 * FPS), int(1.0 * FPS), int(3.0 * FPS), 900.0, 700.0, puff_mis("PuffC4", 0.3, 0.1, 8))
+            unreal.log(f"CF bomb: planted frame {fp}, explode {fx}, defuse {bomb.get('defuse')}, beeps {len(beeps)}, model {bool(acts)}")
+
 # ---- конфиг Movie Render Queue ----
-if lib.does_asset_exist(SEQ_DIR + "/RenderCfg"): lib.delete_asset(SEQ_DIR + "/RenderCfg")
-cfg = tools.create_asset("RenderCfg", SEQ_DIR, unreal.MoviePipelinePrimaryConfig, unreal.MoviePipelinePrimaryConfigFactory())
+# как и с Shot: занятый файл не пересоздать — ждём, потом очищаем имеющийся конфиг
+for _ in range(10):
+    if not lib.does_asset_exist(SEQ_DIR + "/RenderCfg") or lib.delete_asset(SEQ_DIR + "/RenderCfg"): break
+    time.sleep(1.0)
+if lib.does_asset_exist(SEQ_DIR + "/RenderCfg"):
+    cfg = unreal.load_asset(SEQ_DIR + "/RenderCfg")
+    for st_ in list(cfg.get_user_settings()): cfg.remove_setting(st_)
+    unreal.log_warning("CF RenderCfg: файл занят - конфиг очищен вместо пересоздания")
+else:
+    cfg = tools.create_asset("RenderCfg", SEQ_DIR, unreal.MoviePipelinePrimaryConfig, unreal.MoviePipelinePrimaryConfigFactory())
+if cfg is None: raise RuntimeError("CF RenderCfg: не удалось создать конфиг")
 out = cfg.find_or_add_setting_by_class(unreal.MoviePipelineOutputSetting)
 out.output_resolution = unreal.IntPoint(RES_W, RES_H)
 out.output_directory = unreal.DirectoryPath(OUT_DIR)

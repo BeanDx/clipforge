@@ -1,6 +1,6 @@
 // Звуковая дорожка «Бодикам»: выстрелы игрока и соперников по тикам демки, звуки — WAV из файлов CS2.
 // argv: <dataDir> <soundsDir> <startTick> <endTick> <out.wav>
-// dataDir — вывод scripts/bodycam.cjs (cam.json, players.json, vm_events.json);
+// dataDir — вывод scripts/bodycam.cjs (cam.json, players.json, vm_events.json, nades.json, bomb.json);
 // soundsDir — папка, куда Source 2 Viewer выгрузил sounds/weapons/... (см. src-tauri/src/bodycam.rs).
 // Свои выстрелы — близкий звук AK по центру; соперники — «дальний» звук их оружия: тише с расстоянием,
 // с задержкой звука (343 м/с) и панорамой по направлению относительно камеры.
@@ -41,8 +41,29 @@ const DISTANT = {
   "MAG-7": "mag7/mag7_distant_01", "Sawed-Off": "sawedoff/sawedoff-1-distant", "Negev": "negev/negev-1-distant", "M249": "m249/m249-1-distant",
   "SCAR-20": "scar20/scar20_distant_01", "G3SG1": "g3sg1/g3sg1_distant_01",
 };
+// гранаты (k из nades.json): разрыв вблизи и издалека; огонь молотова — петля до конца горения
+const NADE = {
+  he: { near: ["hegrenade/hegrenade_detonate_02", "hegrenade/hegrenade_detonate_03"], far: ["hegrenade/hegrenade_distant_detonate_01", "hegrenade/hegrenade_distant_detonate_02"], gain: 1.4 },
+  flash: { near: ["flashbang/flashbang_explode1", "flashbang/flashbang_explode2"], far: ["flashbang/flashbang_explode1_distant", "flashbang/flashbang_explode2_distant"], gain: 1.2 },
+  smoke: { near: ["smokegrenade/smoke_emit"], far: ["smokegrenade/sg_explode_distant"], gain: 0.7 },
+  molotov: { near: ["molotov/molotov_detonate_1", "molotov/molotov_detonate_2"], far: ["molotov/molotov_detonate_1_distant", "molotov/molotov_detonate_2_distant"], gain: 1, fire: true },
+  incgrenade: { near: ["incgrenade/inc_grenade_detonate_1", "incgrenade/inc_grenade_detonate_2"], far: ["incgrenade/inc_grenade_detonate_1_distant", "incgrenade/inc_grenade_detonate_2_distant"], gain: 1, fire: true },
+};
+const FIRE = { loop: "molotov/fire_loop_1", out: "molotov/fire_loop_fadeout_01" };
+// свои броски: чека и замах (вид гранаты по weapon_xxx из weapon_fire)
+const THROW = { pin: "hegrenade/pinpull", throw: "hegrenade/grenade_throw", molotov: "molotov/grenade_throw" };
+// бомба: кнопки при установке, писк таймера (те же моменты, что мигает диод в scene.py), взрыв, разминирование
+const C4 = {
+  keys: [1, 2, 3, 4, 5, 6, 7].map((i) => `c4/key_press${i}`), plant: "c4/c4_plant", beep: "c4/c4_beep2",
+  explode: ["c4/c4_explode1", "c4/c4_explode_close_01"], far: "c4/c4_explode1", defuse: "c4/c4_disarmfinish", disarm: "c4/c4_disarmstart",
+};
+const FAR_M = 30; // дальше — «дальний» вариант звука
 // всё, что надо выгрузить из pak01 (Rust берёт список отсюда: node bodycam_audio.cjs --list)
-const ALL = [...Object.values(OWN).flat(), ...new Set(Object.values(DISTANT))];
+const ALL = [...new Set([
+  ...Object.values(OWN).flat(), ...Object.values(DISTANT),
+  ...Object.values(NADE).flatMap((x) => [...x.near, ...x.far]), ...Object.values(FIRE), ...Object.values(THROW),
+  ...C4.keys, C4.plant, C4.beep, ...C4.explode, C4.defuse, C4.disarm,
+])];
 
 // WAV PCM 16 бит → [левый, правый] Float32Array на RATE (другую частоту грубо пересэмплируем)
 function readWav(file) {
@@ -125,6 +146,75 @@ try {
     }
   }
 
+  // звук из точки мира (координаты CS): громкость по расстоянию, задержка звука, панорама относительно взгляда
+  const spatial = (x, y, z, t, ref = 6, max = 0.9) => {
+    const c = camAt(t);
+    const dx = x - c.x, dy = y - c.y, dz = z - c.z;
+    const m = Math.max(1, Math.hypot(dx, dy, dz) * UNIT_M);
+    const pan = -Math.sin(Math.atan2(dy, dx) - (c.yaw * Math.PI) / 180);
+    const g = Math.min(max, Math.max(0.04, ref / m));
+    return { m, delay: m / 343, gl: g * Math.min(1, 1 - pan * 0.6), gr: g * Math.min(1, 1 + pan * 0.6) };
+  };
+  // петля от t0 до t1 (секунды) с мягким входом и выходом
+  const loop = (s, t0, t1, gl, gr) => {
+    if (!s || t1 <= t0) return;
+    const a = Math.max(0, Math.round(t0 * RATE)), b = Math.min(len, Math.round(t1 * RATE)), n = s[0].length, fade = 0.4 * RATE;
+    for (let j = a; j < b; j++) {
+      const k = (j - Math.round(t0 * RATE)) % n;
+      const e = Math.min(1, (j - a) / fade, (b - j) / fade);
+      L[j] += s[0][k] * gl * e; R[j] += s[1][k] * gr * e;
+    }
+  };
+  const sec = (t) => (t - start) / TICK;
+  let nades = 0, c4 = 0;
+  const nadesFile = path.join(dataDir, "nades.json");
+  for (const g of fs.existsSync(nadesFile) ? JSON.parse(fs.readFileSync(nadesFile, "utf8")) : []) {
+    const set = NADE[g.k];
+    if (!set || g.det == null || g.det > end || (g.end ?? g.det) < start - 64) continue;
+    const sp = spatial(g.x, g.y, g.z, g.det, 8);
+    const list = sp.m > FAR_M ? set.far : set.near;
+    if (g.det >= start - 64) put(snd(list[nades % list.length]), sec(g.det) + sp.delay, sp.gl * set.gain, sp.gr * set.gain);
+    if (set.fire && g.end) {
+      const f = spatial(g.x, g.y, g.z, g.det, 3, 0.6);
+      loop(snd(FIRE.loop), sec(g.det) + 0.3, sec(g.end), f.gl, f.gr);
+      if (g.end <= end) put(snd(FIRE.out), sec(g.end) - 0.3, f.gl, f.gr);
+    }
+    nades++;
+  }
+  // свои броски: чека за ~0.6 с до броска, затем замах
+  for (const [t, w] of ev.throws || []) {
+    if (t < start - 64 || t > end) continue;
+    put(snd(THROW.pin), sec(t) - 0.6, 0.5, 0.5);
+    put(snd(/molotov|incgrenade/.test(w) ? THROW.molotov : THROW.throw), sec(t), 0.6, 0.6);
+  }
+  // бомба: своя установка — кнопки по ходу анимации; писк по таймеру 40 с; взрыв или разминирование
+  for (const t of ev.plants || []) {
+    if (t > end || t + 3.2 * TICK < start) continue;
+    for (let i = 0; i < 7; i++) put(snd(C4.keys[i]), sec(t) + 0.35 + i * 0.32, 0.45, 0.45);
+    c4++;
+  }
+  const bombFile = path.join(dataDir, "bomb.json");
+  const bomb = fs.existsSync(bombFile) ? JSON.parse(fs.readFileSync(bombFile, "utf8")) : null;
+  if (bomb && bomb.plant) {
+    const p = bomb.plant;
+    const T_END = p.t + 40 * TICK;
+    const stop = Math.min(bomb.defuse ?? Infinity, bomb.explode ?? Infinity, T_END, end);
+    if (p.t >= start - 64 && p.t <= end) { const sp = spatial(p.x, p.y, p.z, p.t, 2); put(snd(C4.plant), sec(p.t), sp.gl, sp.gr); }
+    for (let t = p.t; t < stop; ) {
+      if (t >= start) { const sp = spatial(p.x, p.y, p.z, t, 2.5, 0.7); put(snd(C4.beep), sec(t) + sp.delay, sp.gl, sp.gr); }
+      t += (0.12 + 0.88 * Math.min(1, (T_END - t) / TICK / 32)) * TICK;
+    }
+    if (bomb.defuse != null && bomb.defuse >= start - 64 && bomb.defuse <= end) {
+      const sp = spatial(p.x, p.y, p.z, bomb.defuse, 2.5);
+      put(snd(C4.defuse), sec(bomb.defuse), sp.gl, sp.gr);
+    }
+    if (bomb.explode != null && bomb.explode >= start - 64 && bomb.explode <= end) {
+      const sp = spatial(p.x, p.y, p.z, bomb.explode, 25, 1.2);
+      for (const k of sp.m > FAR_M * 2 ? [C4.far] : C4.explode) put(snd(k), sec(bomb.explode) + sp.delay, sp.gl, sp.gr);
+    }
+    c4++;
+  }
+
   // микрофон нательной камеры: мягкий перегруз на громком
   const pcm = Buffer.alloc(len * 4);
   const drive = 1.6, norm = Math.tanh(drive);
@@ -139,7 +229,7 @@ try {
   h.writeUInt32LE(RATE, 24); h.writeUInt32LE(RATE * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34);
   h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
   fs.writeFileSync(out, Buffer.concat([h, pcm]));
-  process.stdout.write(JSON.stringify({ own, enemy, missing: [...cache].filter(([, s]) => !s).map(([k]) => k) }));
+  process.stdout.write(JSON.stringify({ own, enemy, nades, c4, missing: [...cache].filter(([, s]) => !s).map(([k]) => k) }));
 } catch (e) {
   process.stderr.write(String(e && e.message ? e.message : e));
   process.exit(1);

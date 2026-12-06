@@ -8,6 +8,8 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { tr, trError, useLang } from "../../i18n";
 import { mapName } from "../match/dossier";
 import Scene3DButton from "../scene3d/Scene3DButton";
+import Install from "./Install";
+import { STAGES as INSTALL_STAGES } from "./stages";
 import posterImg from "../../assets/previews/bodycam.webp";
 import loopVideo from "../../assets/previews/bodycam.webm";
 import "./bodycam.css";
@@ -16,7 +18,7 @@ import "./bodycam.css";
 const POOL = ["de_dust2", "de_mirage", "de_inferno", "de_nuke", "de_ancient", "de_anubis", "de_train", "de_overpass"];
 const SUPPORTED = ["de_dust2"];
 const KEY = "cf-bodycam";
-const DEFAULTS = { engine: "", project: "", quality: "final", shake: 1, tracers: true, smoke: true };
+const DEFAULTS = { engine: "", project: "", installDir: "", quality: "final", shake: 1, tracers: true, smoke: true, nades: true };
 const load = () => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return DEFAULTS; } };
 // секунд на кадр по замерам (816 кадров финала ≈ 8 мин на RTX) и время на сборку сцены и прогрев
 // замер 2026-12-05: RX 9070 GRE 12 ГБ — финал 0.42 с/кадр, сцена ~30 с, прогрев ~15 с, чистка кадров и ffmpeg ~1 мин
@@ -129,6 +131,12 @@ export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, openin
       editor: st.editor_open ? "warn" : "ok",
     };
   }, [st, needGb]);
+  // установка нужна, пока нет движка, проекта, рук, соперников или уровня Dust2; во время установки блок не прячем
+  const [installing, setInstalling] = useState(false);
+  // новой версии программы нужны свежие модели из CS2 (st.update): строка «Обновить» раскрывает тот же блок
+  const [showUpdate, setShowUpdate] = useState(false);
+  const update = st?.update || [];
+  const needInstall = !!st && (installing || (showUpdate && update.length > 0) || !st.engine || !(st.project && st.scripts) || !st.vm || !st.agents || !st.maps.includes("de_dust2"));
   const blocking = !reqs || ["engine", "project", "hands", "ffmpeg"].some((k) => reqs[k] === "bad");
   const allOk = reqs && Object.values(reqs).every((v) => v === "ok");
 
@@ -147,7 +155,7 @@ export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, openin
         job: {
           demo: demo.path, steamid: String(playerId), start: sel.start, end: sel.end,
           engine: cfg.engine, project: cfg.project, hlae: paths.hlae, cs2: paths.cs2 || "", out: paths.out || "",
-          quality: cfg.quality, shake: cfg.shake, tracers: cfg.tracers, smoke: cfg.smoke,
+          quality: cfg.quality, shake: cfg.shake, tracers: cfg.tracers, smoke: cfg.smoke, nades: cfg.nades,
         },
       });
       setResult(file);
@@ -186,6 +194,22 @@ export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, openin
           </ul>
         </div>
       </section>
+
+      {needInstall ? (
+        <Install Frame={Frame} st={st} cfg={cfg} put={put} paths={paths} onCheck={check} checking={checking}
+          onBusy={setInstalling} onInstalled={(uproject) => { put("project", uproject); setShowUpdate(false); status(); }} />
+      ) : update.length > 0 && (
+        <section className="bc-upd span-2">
+          <i className="bc-upd__dot" aria-hidden="true" />
+          <span>
+            <b>{tr("Для новых возможностей нужно докачать из CS2")}</b>
+            <span className="mono dim">{update.map((k) => tr(INSTALL_STAGES.find(([x]) => x === k)?.[1] || k)).join(" · ")}</span>
+          </span>
+          <span className="mono dim bc-upd__note">{tr("рендер работает и без этого")}</span>
+          <button type="button" className="go go--ghost" disabled={!!run}
+            onClick={() => { if (st.install_dir) put("installDir", st.install_dir); setShowUpdate(true); }}>{tr("Обновить")}</button>
+        </section>
+      )}
 
       {/* требования */}
       <Frame title={tr("Что нужно, чтобы работало")} className="span-2"
@@ -335,7 +359,7 @@ export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, openin
                 })}
               </ul>
             )}
-            <p className="bc-note mono dim">{tr("В руках то же оружие, что в демке: все пушки CS2 и нож. Dual Berettas пока показываются как Deagle, гранаты - руками с ножом.")}</p>
+            <p className="bc-note mono dim">{tr("В руках то же оружие, что в демке: все пушки CS2, нож, гранаты и C4. Dual Berettas пока показываются как Deagle.")}</p>
           </>
         )}
       </Frame>
@@ -363,6 +387,7 @@ export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, openin
         <div className="toggles">
           <Toggle label={tr("Трассеры")} hint={tr("светящийся след каждой пули")} checked={cfg.tracers} onChange={(v) => put("tracers", v)} />
           <Toggle label={tr("Смоки")} hint={tr("объемный дым там, где в демке разорвалась граната")} checked={cfg.smoke} onChange={(v) => put("smoke", v)} />
+          <Toggle label={tr("Гранаты и бомба")} hint={tr("полет гранат, взрывы HE, вспышки флешек, огонь молотова, C4 на точке")} checked={cfg.nades} onChange={(v) => put("nades", v)} />
         </div>
       </Frame>
 

@@ -114,15 +114,19 @@ pub struct Status {
     free_gb: Option<f64>,
     ffmpeg: bool,
     running: bool,
+    // проект поставлен установкой и часть собранного из CS2 устарела (новая версия этапа) — предлагаем «Обновить»
+    update: Vec<String>,
+    // папка, в которую ставилась установка (родитель CS2Cine)
+    install_dir: Option<String>,
 }
 
 #[tauri::command]
 pub async fn bodycam_status(app: AppHandle, engine: String, project: String, hlae: String) -> Status {
-    let jobs = jobs_dir(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let eng = find_engine(&engine);
         let proj = find_project(&project);
         let pdir = proj.as_ref().and_then(|p| p.parent().map(Path::to_path_buf));
+        let jobs = jobs_dir(&app, pdir.as_deref());
         let has = |rel: &str| pdir.as_ref().is_some_and(|d| d.join(rel).exists());
         let maps = MAPS.iter()
             .filter(|(_, lvl)| has(&format!("Content/Maps/{lvl}.umap")))
@@ -145,10 +149,13 @@ pub async fn bodycam_status(app: AppHandle, engine: String, project: String, hla
             free_gb: crate::preflight::free_bytes(&jobs).map(|b| (b as f64 / 1e9 * 10.0).round() / 10.0),
             ffmpeg: crate::ffmpeg::find(&hlae).is_some(),
             running: RUNNING.load(Ordering::SeqCst),
+            update: pdir.as_deref().map(|d| crate::bodycam_install::update_needed(&app, d)).unwrap_or_default(),
+            install_dir: pdir.as_deref().and_then(Path::parent).map(|d| d.display().to_string()),
         }
     }).await.unwrap_or_else(|_| Status {
         engine: None, engine_ver: None, need_ver: ENGINE_VER, project: None, scripts: false, vm: false, agents: false,
         maps: vec![], editor_open: false, gpu: None, vram_gb: None, ram_gb: None, free_gb: None, ffmpeg: false, running: false,
+        update: vec![], install_dir: None,
     })
 }
 
@@ -160,8 +167,21 @@ fn total_ram_gb() -> Option<f64> {
     (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then(|| (m.ullTotalPhys as f64 / 1073741824.0 * 10.0).round() / 10.0)
 }
 
-fn jobs_dir(app: &AppHandle) -> PathBuf {
-    app.path().app_local_data_dir().unwrap_or_else(|_| local_clipforge()).join("bodycam")
+// Папка заданий — на диске проекта (кадры финала весят до ~10 ГБ, системный диск не трогаем)
+fn jobs_dir(app: &AppHandle, project_dir: Option<&Path>) -> PathBuf {
+    match project_dir {
+        Some(d) => d.join("Saved").join("clipforge_jobs"),
+        None => app.path().app_local_data_dir().unwrap_or_else(|_| local_clipforge()).join("bodycam"),
+    }
+}
+
+// Кадры заданий, которые упали или были остановлены: гигабайты PNG, которые уже никому не нужны
+fn clean_old_frames(jobs: &Path) {
+    let Ok(it) = fs::read_dir(jobs) else { return };
+    for e in it.filter_map(Result::ok) {
+        let f = e.path().join("frames");
+        if f.is_dir() { let _ = fs::remove_dir_all(&f); }
+    }
 }
 
 #[derive(Deserialize)]
@@ -181,7 +201,12 @@ pub struct Job {
     shake: f64,
     tracers: bool,
     smoke: bool,
+    // гранаты (полёт, разрывы, огонь) и бомба на точке
+    #[serde(default = "yes")]
+    nades: bool,
 }
+
+fn yes() -> bool { true }
 
 #[derive(Serialize, Clone)]
 struct Progress {
@@ -281,15 +306,18 @@ fn fix_frames(dir: &Path, first: i64, last: i64, mut progress: impl FnMut(u64)) 
     fixed
 }
 
-// Звуки оружия из установленной CS2 (sounds/weapons/..., WAV) — выгружаются один раз и при обновлении игры
-fn ensure_sounds(app: &AppHandle, cs2: &str) -> Result<PathBuf, String> {
+// Звуки оружия, гранат и бомбы из установленной CS2 (sounds/weapons/..., WAV) — выгружаются один раз и при
+// обновлении игры, в папку проекта бодикама (не на системный диск)
+fn ensure_sounds(app: &AppHandle, cs2: &str, pdir: &Path, ffmpeg: &Path) -> Result<PathBuf, String> {
     let _busy = crate::scene3d::BUSY.lock().unwrap_or_else(|e| e.into_inner());
     let csgo = crate::scene3d::csgo_dir(cs2).ok_or("не найдена папка CS2 - укажи cs2.exe в настройках")?;
     let pak = csgo.join("pak01_dir.vpk");
     let meta = fs::metadata(&pak).map_err(|_| "не найден pak01_dir.vpk в папке CS2".to_string())?;
     let list = crate::render::run_node("bodycam_audio.cjs", &["--list"])?;
     let stamp = format!("{}|{}|{:?}|{}", crate::scene3d::S2V_VERSION, meta.len(), meta.modified().ok(), list.len());
-    let out = local_clipforge().join("sounds");
+    // раньше звуки лежали в %LOCALAPPDATA%\clipforge\sounds — это наш кэш, убираем его с диска C
+    let _ = fs::remove_dir_all(local_clipforge().join("sounds"));
+    let out = pdir.join("Saved").join("clipforge_sounds");
     let stamp_file = out.join("stamp.txt");
     if fs::read_to_string(&stamp_file).ok().as_deref() == Some(stamp.as_str()) { return Ok(out); }
     let exe = crate::scene3d::ensure_cli(app)?;
@@ -302,8 +330,25 @@ fn ensure_sounds(app: &AppHandle, cs2: &str) -> Result<PathBuf, String> {
     if !out.join("sounds").join("weapons").join("ak47").join("ak47_01.wav").exists() {
         return Err("не удалось выгрузить звуки оружия из CS2".into());
     }
+    // часть звуков в CS2 хранится в mp3 — микшер читает только WAV
+    let mut files = vec![];
+    let _ = list_all(&out, &mut files);
+    for mp3 in files.iter().filter(|f| f.extension().is_some_and(|e| e == "mp3")) {
+        let mut c = Command::new(ffmpeg);
+        c.args(["-loglevel", "error", "-y", "-i"]).arg(mp3).args(["-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le"]).arg(mp3.with_extension("wav"));
+        no_window(&mut c);
+        let _ = c.output();
+    }
     let _ = fs::write(&stamp_file, &stamp);
     Ok(out)
+}
+
+fn list_all(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.is_dir() { list_all(&p, out)?; } else { out.push(p); }
+    }
+    Ok(())
 }
 
 // Фильтр с таймстампом: время на плашке начинается с текущего момента
@@ -321,6 +366,27 @@ fn comp_filter(file: &Path) -> Result<String, String> {
     }
     out.push_str(rest);
     Ok(out.lines().map(str::trim).collect::<Vec<_>>().join(""))
+}
+
+// Флешка: игрока ослепило (data/blind.json: [тик, секунд]) — кадр белеет целиком и отходит к концу ослепления,
+// как в CS2: ~40% времени сплошной белый, дальше плавно. Белый слой считается в 32x18 и растягивается — быстро.
+// Вставляется после уменьшения до 1920x1080, до прицела и таймстампа (плашку камеры не засвечивает).
+fn add_blind(filter: &mut String, blind_json: &Path, start: i64, first: i64) {
+    let Ok(text) = fs::read_to_string(blind_json) else { return };
+    let ev: Vec<(i64, f64)> = serde_json::from_str(&text).unwrap_or_default();
+    let t0 = first as f64 / FPS as f64;
+    let terms: Vec<String> = ev.iter().filter(|e| e.1 > 0.1).map(|&(t, d)| {
+        let a = (t - start) as f64 / TICKRATE - t0;
+        let b = a + d.min(5.5);
+        format!("between(T,{a:.3},{b:.3})*min(1,({b:.3}-T)/{:.3})", (b - a) * 0.6)
+    }).collect();
+    if terms.is_empty() { return; }
+    let Some(i) = filter.find("format=yuv420p") else { return };
+    let head = filter[..i].trim_end_matches(',').to_string();
+    let rest = filter[i..].to_string();
+    *filter = format!(
+        "{head}[blb];color=white:s=32x18:r={FPS},format=yuva444p,geq=lum=235:cb=128:cr=128:a='255*min(1,{})',scale=1920:1080[blw];[blb][blw]overlay=shortest=1,{rest}",
+        terms.join("+"));
 }
 
 // Снайперский прицел: на отрезках из data/scope.json (тики, когда игрок смотрит в прицел AWP/SSG/SCAR/G3SG1)
@@ -367,6 +433,8 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
     let project = find_project(&j.project).ok_or("не найден проект CS2Cine")?;
     let pdir = project.parent().ok_or("неверный путь к проекту")?.to_path_buf();
     let scripts = pdir.join("Scripts");
+    // проект из установки: после обновления программы кладём в него свежие скрипты и материалы
+    crate::bodycam_install::sync_files(app, &pdir)?;
     if crate::render::process_running("UnrealEditor.exe") {
         return Err("закрой редактор Unreal Engine: сцена пересобирается и сохраняет уровень карты".into());
     }
@@ -376,7 +444,9 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         format!("{t}")
     };
-    let dir = jobs_dir(app).join(&stamp);
+    let jobs = jobs_dir(app, Some(&pdir));
+    clean_old_frames(&jobs);
+    let dir = jobs.join(&stamp);
     let data = dir.join("data");
     let frames_dir = dir.join("frames");
     fs::create_dir_all(&frames_dir).map_err(|e| e.to_string())?;
@@ -390,8 +460,7 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
         return Err(format!("карта {map} пока не поддерживается: в проекте есть только {}", MAPS.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
     }
     let total = ((j.end - j.start) as f64 / TICKRATE * FPS as f64) as i64 + 1;
-    // модели есть у всех пушек (scene.py + weapons_plan.json), кроме Dual Berettas (показываются как Deagle);
-    // гранаты и C4 — руки с ножом
+    // модели есть у всех пушек, гранат и C4 (scene.py + weapons_plan.json), кроме Dual Berettas (показываются как Deagle)
     if let Some(w) = info["weapons"].as_object() {
         let all: u64 = w.values().filter_map(|v| v.as_u64()).sum();
         let part = |f: &dyn Fn(&str) -> bool| -> u64 { w.iter().filter(|(k, _)| f(&k.to_lowercase())).filter_map(|(_, v)| v.as_u64()).sum() };
@@ -414,6 +483,10 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
         ("CF_OUT", frames_dir.display().to_string().replace('\\', "/")),
         ("CF_BC_SHAKE", format!("{:.2}", j.shake.clamp(0.0, 2.0))),
         ("CF_TRACER", if j.tracers { "1" } else { "0" }.into()),
+        ("CF_NADES", if j.nades { d("nades.json") } else { String::new() }),
+        ("CF_BOMB", if j.nades { d("bomb.json") } else { String::new() }),
+        // кеш шейдеров и ассетов Unreal (и Zen) — в папке проекта, а не в %LOCALAPPDATA% на системном диске
+        ("UE-LocalDataCachePath", pdir.join("DerivedDataCache").display().to_string()),
     ] { set(&mut env, k, v); }
     if j.quality == "draft" {
         set(&mut env, "CF_RES", "1920x1080".into());
@@ -463,11 +536,12 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
     fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let out = out_dir.join(format!("bodycam_{stamp}.mp4"));
     let mut filter = comp_filter(&scripts.join("comp_bodycam.txt"))?;
+    add_blind(&mut filter, &data.join("blind.json"), j.start, first);
     add_scope(&mut filter, &data.join("scope.json"), j.start, first);
-    // звук: выстрелы игрока и соперников; не вышло — видео собирается без звука, с предупреждением
+    // звук: выстрелы игрока и соперников, гранаты, бомба; не вышло — видео собирается без звука, с предупреждением
     emit("sound", 0, 1);
     let audio = dir.join("audio.wav");
-    let sound = ensure_sounds(app, &j.cs2).and_then(|snd| crate::render::run_node("bodycam_audio.cjs",
+    let sound = ensure_sounds(app, &j.cs2, &pdir, &ffmpeg).and_then(|snd| crate::render::run_node("bodycam_audio.cjs",
         &[&data.display().to_string(), &snd.display().to_string(), &j.start.to_string(), &j.end.to_string(), &audio.display().to_string()]));
     let with_audio = match sound {
         Ok(_) => audio.exists(),

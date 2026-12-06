@@ -1,4 +1,5 @@
 mod bodycam;
+mod bodycam_install;
 mod faceit;
 mod lobby;
 mod ice;
@@ -61,6 +62,10 @@ pub fn run() {
       bodycam::bodycam_status,
       bodycam::bodycam_render,
       bodycam::bodycam_cancel,
+      bodycam_install::bodycam_install_info,
+      bodycam_install::bodycam_install,
+      bodycam_install::bodycam_install_cancel,
+      bodycam_install::bodycam_open,
       scene3d::scene_map,
       scene3d::scene_players,
       scene3d::scene_grenades,
