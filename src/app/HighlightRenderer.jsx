@@ -1906,7 +1906,7 @@ const voicePayload = useMemo(() => {
         </main>
       ) : tab === BODYCAM_TAB ? (
         <main className="grid" key="bodycam">
-          <Bodycam Frame={Frame} Slider={Slider} Toggle={Toggle}
+          <Bodycam Frame={Frame} Slider={Slider}
             demo={demo} info={info || (demo && cachedInfo(demo.path)) || null} players={players} playerId={playerId} setPlayerId={setPlayerId}
             clips={myClips} archive={archive} onOpenDemo={loadPath} onPickFile={pickFile} paths={paths} fov={fov}
             demoTitle={demoTitle} opening={switching || parsing}

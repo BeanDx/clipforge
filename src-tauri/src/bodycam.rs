@@ -18,6 +18,8 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 
 // Карты, под которые в проекте собран уровень (/Game/Maps/<имя>). Остальные — позже
 pub const MAPS: &[(&str, &str)] = &[("de_dust2", "Dust2")];
+// уровень стиля «Кино / после дождя» (только Dust2)
+const RAIN_LEVEL: &str = "Dust2_HQ";
 const ENGINE_VER: &str = "5.8";
 const FPS: i64 = 30;
 const TICKRATE: f64 = 64.0;
@@ -118,6 +120,8 @@ pub struct Status {
     update: Vec<String>,
     // папка, в которую ставилась установка (родитель CS2Cine)
     install_dir: Option<String>,
+    // стиль «Кино / после дождя»: копия карты Dust2_HQ с CC0-рельефом и мокрой землёй + look_rain.env
+    rain: bool,
 }
 
 #[tauri::command]
@@ -151,11 +155,12 @@ pub async fn bodycam_status(app: AppHandle, engine: String, project: String, hla
             running: RUNNING.load(Ordering::SeqCst),
             update: pdir.as_deref().map(|d| crate::bodycam_install::update_needed(&app, d)).unwrap_or_default(),
             install_dir: pdir.as_deref().and_then(Path::parent).map(|d| d.display().to_string()),
+            rain: has(&format!("Content/Maps/{RAIN_LEVEL}.umap")) && has("Scripts/look_rain.env"),
         }
     }).await.unwrap_or_else(|_| Status {
         engine: None, engine_ver: None, need_ver: ENGINE_VER, project: None, scripts: false, vm: false, agents: false,
         maps: vec![], editor_open: false, gpu: None, vram_gb: None, ram_gb: None, free_gb: None, ffmpeg: false, running: false,
-        update: vec![], install_dir: None,
+        update: vec![], install_dir: None, rain: false,
     })
 }
 
@@ -204,6 +209,9 @@ pub struct Job {
     // гранаты (полёт, разрывы, огонь) и бомба на точке
     #[serde(default = "yes")]
     nades: bool,
+    // вид: "bodycam" (как в игре) или "rain" («Кино / после дождя»)
+    #[serde(default)]
+    style: String,
 }
 
 fn yes() -> bool { true }
@@ -472,6 +480,17 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
 
     // 2. переменные сцены: вид бодикама + этот отрезок + выбор пользователя
     let mut env = read_env(&scripts.join("look_bodycam.env"));
+    let rain = j.style == "rain";
+    if rain {
+        if !pdir.join(format!("Content/Maps/{RAIN_LEVEL}.umap")).exists() || !scripts.join("look_rain.env").exists() {
+            return Err("стиль «Кино / после дождя» не установлен в проекте: нет карты Dust2_HQ или look_rain.env".into());
+        }
+        // поверх вида бодикама: свои переменные стиля заменяют одноимённые
+        for (k, v) in read_env(&scripts.join("look_rain.env")) {
+            env.retain(|(a, _)| *a != k);
+            env.push((k, v));
+        }
+    }
     let d = |f: &str| data.join(f).display().to_string();
     let set = |env: &mut Vec<(String, String)>, k: &str, v: String| { env.retain(|(a, _)| a != k); env.push((k.into(), v)); };
     for (k, v) in [
@@ -510,7 +529,7 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
 
     // 3. кадры: прогрев шейдеров, потом PNG по одному
     let render_log = dir.join("render.log");
-    let lvl = MAPS.iter().find(|(m, _)| *m == map).map(|m| m.1).unwrap_or("Dust2");
+    let lvl = if rain { RAIN_LEVEL } else { MAPS.iter().find(|(m, _)| *m == map).map(|m| m.1).unwrap_or("Dust2") };
     let mut cmd = Command::new(&exe);
     cmd.arg(&uproject).arg(format!("/Game/Maps/{lvl}"))
         .args(["-game", "-MoviePipelineConfig=/Game/Seq/RenderCfg", "-LevelSequence=/Game/Seq/Shot", "-windowed", "-resX=1280", "-resY=720",

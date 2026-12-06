@@ -18,7 +18,7 @@ import "./bodycam.css";
 const POOL = ["de_dust2", "de_mirage", "de_inferno", "de_nuke", "de_ancient", "de_anubis", "de_train", "de_overpass"];
 const SUPPORTED = ["de_dust2"];
 const KEY = "cf-bodycam";
-const DEFAULTS = { engine: "", project: "", installDir: "", quality: "final", shake: 1, tracers: true, smoke: true, nades: true };
+const DEFAULTS = { engine: "", project: "", installDir: "", quality: "final", shake: 1 };
 const load = () => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return DEFAULTS; } };
 // секунд на кадр по замерам (816 кадров финала ≈ 8 мин на RTX) и время на сборку сцены и прогрев
 // замер 2026-12-05: RX 9070 GRE 12 ГБ — финал 0.42 с/кадр, сцена ~30 с, прогрев ~15 с, чистка кадров и ffmpeg ~1 мин
@@ -57,7 +57,7 @@ function Req({ state, title, detail, fix, children }) {
   );
 }
 
-export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, opening, info, players, playerId, setPlayerId, clips, archive, onOpenDemo, onPickFile, paths, fov, onOpenClip }) {
+export default function Bodycam({ Frame, Slider, demo, demoTitle, opening, info, players, playerId, setPlayerId, clips, archive, onOpenDemo, onPickFile, paths, fov, onOpenClip }) {
   useLang();
   const [cfg, setCfg] = useState(load);
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch { /* приватный режим */ } }, [cfg]);
@@ -155,7 +155,9 @@ export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, openin
         job: {
           demo: demo.path, steamid: String(playerId), start: sel.start, end: sel.end,
           engine: cfg.engine, project: cfg.project, hlae: paths.hlae, cs2: paths.cs2 || "", out: paths.out || "",
-          quality: cfg.quality, shake: cfg.shake, tracers: cfg.tracers, smoke: cfg.smoke, nades: cfg.nades,
+          quality: cfg.quality,
+          // стиль «Кино / после дождя» всегда, если он установлен в проекте UE; трассеры, смоки и гранаты всегда включены
+          style: st?.rain ? "rain" : "bodycam", shake: cfg.shake, tracers: true, smoke: true, nades: true,
         },
       });
       setResult(file);
@@ -384,11 +386,6 @@ export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, openin
         )}
         <Slider label={tr("Тряска камеры")} help={tr("Шаги, повороты и отдача: 1 - как настоящая нательная камера, 0 - камера неподвижна на груди")}
           value={cfg.shake} min={0} max={2} step={0.1} onChange={(v) => put("shake", v)} />
-        <div className="toggles">
-          <Toggle label={tr("Трассеры")} hint={tr("светящийся след каждой пули")} checked={cfg.tracers} onChange={(v) => put("tracers", v)} />
-          <Toggle label={tr("Смоки")} hint={tr("объемный дым там, где в демке разорвалась граната")} checked={cfg.smoke} onChange={(v) => put("smoke", v)} />
-          <Toggle label={tr("Гранаты и бомба")} hint={tr("полет гранат, взрывы HE, вспышки флешек, огонь молотова, C4 на точке")} checked={cfg.nades} onChange={(v) => put("nades", v)} />
-        </div>
       </Frame>
 
       {/* запуск */}

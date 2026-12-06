@@ -2,7 +2,9 @@
 # Запуск: UnrealEditor-Cmd.exe CS2Cine.uproject -ExecutePythonScript="Scripts/scene.py" -unattended -FullStdOutLogOutput
 import unreal, json, math, os, time, random
 
-LEVEL = "/Game/Maps/Dust2"
+# карта: имя уровня в /Game/Maps (стиль «Кино / после дождя» — копия Dust2_HQ с CC0-рельефом и мокрой землёй).
+# Имя без слеша: Git Bash переписывает «/Game/...» в переменных окружения в путь на диске.
+LEVEL = "/Game/Maps/" + os.environ.get("CF_LEVEL", "Dust2").split("/")[-1]
 SEQ_DIR = "/Game/Seq"
 CAM_JSON = os.environ.get("CF_CAM") or os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "blender_test", "cam2.json")
 T_FROM, T_TO, FPS, TICK = int(os.environ.get("CF_T0", "53860")), int(os.environ.get("CF_T1", "53990")), int(os.environ.get("CF_FPS", "30")), 64.0
@@ -15,6 +17,10 @@ eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 lib = unreal.EditorAssetLibrary
 les.load_level(LEVEL)
+# не та карта открылась — падаем, а не пересобираем сцену в чужом уровне
+_w = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+if _w is None or _w.get_name() != LEVEL.split("/")[-1]:
+    raise RuntimeError(f"CF level: открылась {_w.get_name() if _w else None}, нужна {LEVEL}")
 
 def setp(obj, name, value):
     # имена свойств в UE меняются от версии к версии: не падаем, а пишем в лог
@@ -45,6 +51,13 @@ setp(lc, "cast_shadows", True)
 setp(lc, "mobility", unreal.ComponentMobility.MOVABLE)
 # лучи солнца в пыльном воздухе
 setp(lc, "volumetric_scattering_intensity", float(os.environ.get("CF_SHAFTS", "1")))
+# стиль может задать положение солнца: «pitch,yaw» (низкое солнце — длинные тени и лучи)
+if os.environ.get("CF_SUNROT"):
+    sp_, sy_ = [float(x) for x in os.environ["CF_SUNROT"].split(",")]
+    sun.set_actor_rotation(unreal.Rotator(roll=0, pitch=sp_, yaw=sy_), False)
+if os.environ.get("CF_SHAFTBLOOM", "0") not in ("0", ""):
+    setp(lc, "enable_light_shaft_bloom", True); setp(lc, "bloom_scale", 0.4); setp(lc, "bloom_threshold", 0.1)
+    setp(lc, "enable_light_shaft_occlusion", True)
 unreal.log(f"CF sun rot {sun.get_actor_rotation()}")
 
 # ---- небо и рассеянный свет ----
@@ -69,6 +82,14 @@ setp(fc, "volumetric_fog_extinction_scale", 0.6)
 setp(fc, "volumetric_fog_albedo", unreal.Color(r=255, g=226, b=190, a=255))
 setp(fc, "volumetric_fog_distance", 6000.0)
 setp(fc, "fog_max_opacity", 0.85)
+# нейтральная дымка стиля (без жёлтого) и рассеяние вперёд, чтобы лучи были видны против солнца
+if os.environ.get("CF_FOGNEUTRAL", "0") not in ("0", ""):
+    setp(fc, "fog_inscattering_luminance", unreal.LinearColor(*[float(x) for x in os.environ.get("CF_FOGCOL", "0.60,0.62,0.65").split(",")], 1))
+    setp(fc, "volumetric_fog_albedo", unreal.Color(r=250, g=250, b=250, a=255))
+    setp(fc, "volumetric_fog_scattering_distribution", float(os.environ.get("CF_FOGSCAT", "0.85")))
+    setp(fc, "volumetric_fog_extinction_scale", 1.0)
+    setp(fc, "fog_height_falloff", 0.05)
+    setp(fc, "volumetric_fog_distance", 8000.0)
 
 # ---- пост-обработка: Lumen, экспозиция, лёгкая цветокоррекция ----
 ppv = eas.spawn_actor_from_class(unreal.PostProcessVolume, unreal.Vector(0, 0, 0)); ppv.set_actor_label("CF_PostProcess")
@@ -543,6 +564,8 @@ if os.environ.get("CF_VM", "1") == "1" and lib.does_asset_exist(WEAPONS["ak47"][
             off, ln = CL["offsets"][clip], CL["lengths"][clip]
             if clip == W["idle"] and key not in ("ak47", "knife") and key not in NADE_KEYS and W["shoot"] in CL["offsets"] and os.environ.get("CF_VM_IDLE_SHOOT", "1") == "1":
                 off, ln = CL["offsets"][W["shoot"]], 1  # первый кадр выстрела = оружие в покое, обе руки на месте
+                if key in os.environ.get("CF_VM_IDLE_DRAW", "glock18").split(","):  # у глока выстрел начинается со ствола вверх
+                    off, ln = CL["offsets"][W["draw"]] + CL["lengths"][W["draw"]] - 1, 1  # последний кадр доставания
             prm.set_editor_property("start_frame_offset", tk(off))
             prm.set_editor_property("end_frame_offset", tk(max(0, total - off - ln)))
             sec.set_editor_property("params", prm)
@@ -607,6 +630,31 @@ if os.environ.get("CF_VM", "1") == "1" and lib.does_asset_exist(WEAPONS["ak47"][
         fl.set_actor_relative_location(unreal.Vector(80, 0, 40), False, False)
         unreal.log(f"CF bodycam CS hands: fill {FILL} cd")
 
+# ядро смока в юнитах Source (как объём выше: полуширина ~170, полувысота ~85, центр на 48 над точкой разрыва),
+# с запасом внутрь: край VDB полупрозрачный, а в CS2 смок непрозрачный
+SMK_CORE = []
+_SMF = os.environ.get("CF_SMOKES")
+if _SMF and os.path.exists(_SMF) and lib.does_asset_exist("/Game/Materials/" + os.environ.get("CF_SMOKE_MAT", "M_CS2SmokeVDB")):
+    _kr = float(os.environ.get("CF_SMOKE_HIDE_K", "0.9"))
+    for s_ in json.load(open(_SMF)):
+        SMK_CORE.append((s_["x"], s_["y"], s_["z"] + 48.0, 170.0 * _kr * float(os.environ.get("CF_SMOKE_R", "360")) / 360.0,
+                         85.0 * _kr * float(os.environ.get("CF_SMOKE_H", "270")) / 270.0, s_["t0"] + 0.7 * TICK, s_["t1"] - 1.0 * TICK))
+def smoke_hides(t, x, y, z):
+    """Луч от камеры до точки проходит через ядро активного смока (или точка внутри него)."""
+    if not SMK_CORE: return False
+    r_ = at(t); cx, cy, cz = r_["x"], r_["y"], r_["z"]
+    for sx, sy, sz, rh, rv, ta, tb in SMK_CORE:
+        if not ta <= t <= tb: continue
+        # в координатах, где ядро — единичная сфера: ближайшая к центру точка отрезка
+        ax, ay, az = (cx - sx) / rh, (cy - sy) / rh, (cz - sz) / rv
+        bx, by, bz = (x - sx) / rh, (y - sy) / rh, (z - sz) / rv
+        dx, dy, dz = bx - ax, by - ay, bz - az
+        dd = dx * dx + dy * dy + dz * dz
+        q = 0.0 if dd < 1e-9 else max(0.0, min(1.0, -(ax * dx + ay * dy + az * dz) / dd))
+        px, py, pz = ax + dx * q, ay + dy * q, az + dz * q
+        if px * px + py * py + pz * pz <= 1.0: return True
+    return False
+
 # ---- противники: 3D-агенты CS2 по демке (позиция, взгляд, бег/ходьба по 8 направлениям, стойка, смерть) ----
 AGDIR = os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "agent")
 AG_BAKE = os.environ.get("CF_AGBAKE") == "1"
@@ -638,7 +686,7 @@ if os.environ.get("CF_AGENTS", "1") == "1" and lib.does_asset_exist(AG_ANIM):
         setp(ac, "visibility_based_anim_tick_option", unreal.VisibilityBasedAnimTickOption.ALWAYS_TICK_POSE_AND_REFRESH_BONES)
         ab = seq.add_possessable(act)
         atr = ab.add_track(unreal.MovieScene3DTransformTrack); asec = atr.add_section(); asec.set_range(0, frames); ach = asec.get_all_channels()
-        states = []
+        states, ag_hid = [], []
         for fi in range(frames):
             t = T_FROM + fi * TICK / FPS
             r = pat(t)
@@ -654,9 +702,18 @@ if os.environ.get("CF_AGENTS", "1") == "1" and lib.does_asset_exist(AG_ANIM):
                     clip = ("run_" if sp > 150 else "walk_") + DIRS[int(rel // 45)] + "_rifle"
             states.append(clip)
             # модель смотрит вдоль +Y (как viewmodel) -> yaw актёра = -yaw демки
+            # за плотным смоком игрока не видно (в CS2 смок непрозрачный): грудь и голова закрыты — масштаб в ноль
+            hid = smoke_hides(t, r["x"], r["y"], r["z"] + 40) and smoke_hides(t, r["x"], r["y"], r["z"] + 66)
+            ag_hid.append(hid)
             vals = (r["y"] * S, r["x"] * S, r["z"] * S, 0.0, 0.0, -r["yaw"] + AG_YAW)
             for i, v in enumerate(vals):
                 ach[i].add_key(unreal.FrameNumber(fi), v, 0.0, unreal.MovieSceneTimeUnit.DISPLAY_RATE, unreal.MovieSceneKeyInterpolation.LINEAR)
+        if any(ag_hid):
+            for fi, hid in enumerate(ag_hid):
+                if fi == 0 or hid != ag_hid[fi - 1]:
+                    for i in (6, 7, 8):
+                        ach[i].add_key(unreal.FrameNumber(fi), 0.001 if hid else 1.0, 0.0, unreal.MovieSceneTimeUnit.DISPLAY_RATE, unreal.MovieSceneKeyInterpolation.CONSTANT)
+            unreal.log(f"CF agent {pl['name']}: hidden behind smoke {sum(ag_hid)} frames")
         atrk = ab.add_track(unreal.MovieSceneSkeletalAnimationTrack)
         if AG_BAKE:
             # анимация запечена в Blender под этот кусок: один отрезок со смещением игрока
@@ -931,16 +988,22 @@ if NADES_F and os.path.exists(NADES_F) and os.environ.get("CF_NADES_ON", "1") ==
                     if t1 <= t <= t2:
                         q = (t - t1) / max(1, t2 - t1); return [a[i] + (b[i] - a[i]) * q for i in range(3)]
                 return p[-1][1:]
+            # кадры полёта: позиция, вращение и видимость (за плотным смоком гранату не видно, как в игре)
+            track, spin, prev = [], 0.0, None
+            for f in range(max(0, fa), min(frames, stay + 1)):
+                t = T_FROM + f * TICK / FPS
+                x, y, z = pos_at(t)
+                if prev is not None and f <= fb: spin += math.hypot(x - prev[0], y - prev[1]) * 4.0  # катится/кувыркается по пройденному пути
+                prev = (x, y, z); c = ue_pt(x, y, z)
+                track.append((f, (c.x, c.y, c.z, 0.0, spin % 360.0, 0.0, sc, sc, sc), smoke_hides(t, x, y, z)))
+            nh = sum(1 for _, _, h in track if h)
+            if nh: unreal.log(f"CF nade {ni} {k}: hidden behind smoke {nh} frames")
             for a in acts:
                 ch = tchan(a)
                 if fa > 0: tkey(ch, 0, HIDDEN)
-                spin, prev = 0.0, None
-                for f in range(max(0, fa), min(frames, stay + 1)):
-                    t = T_FROM + f * TICK / FPS
-                    x, y, z = pos_at(t)
-                    if prev is not None and f <= fb: spin += math.hypot(x - prev[0], y - prev[1]) * 4.0  # катится/кувыркается по пройденному пути
-                    prev = (x, y, z); c = ue_pt(x, y, z)
-                    tkey(ch, f, (c.x, c.y, c.z, 0.0, spin % 360.0, 0.0, sc, sc, sc), LIN)
+                for i, (f, vals, hid) in enumerate(track):
+                    nxt_h = i + 1 < len(track) and track[i + 1][2]
+                    tkey(ch, f, HIDDEN if hid else vals, CONST if (hid or nxt_h) else LIN)
                 if stay + 1 < frames: tkey(ch, stay + 1, HIDDEN)
         if "det" not in n: continue
         fd = fr_of(n["det"]); fe = fr_of(n["end"]); c = ue_pt(n["x"], n["y"], n["z"])
