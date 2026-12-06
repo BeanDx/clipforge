@@ -1,6 +1,63 @@
 {
  "plan": [
   {
+   "key": "ak47",
+   "demo": [
+    "AK-47"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/ak47/weapon_rif_ak47.vmdl_c",
+   "clips": {
+    "idle": "idle_ak",
+    "draw": "draw_ak",
+    "shoot": "shoot1_ak",
+    "reload": "reload_ak"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_ak/idle_ak.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_ak/draw_ak.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_ak/shoot1_ak.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_ak/reload_ak.vnmclip_c"
+   }
+  },
+  {
+   "key": "deagle",
+   "demo": [
+    "Desert Eagle"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/deagle/weapon_pist_deagle.vmdl_c",
+   "clips": {
+    "idle": "idle_deagle",
+    "draw": "draw_deagle",
+    "shoot": "shoot1_deagle",
+    "reload": "reload_deagle"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/pistol_deagle/idle_deagle.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/pistol_deagle/draw_deagle.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/pistol_deagle/shoot1_deagle.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/pistol_deagle/reload_deagle.vnmclip_c"
+   }
+  },
+  {
+   "key": "knife",
+   "demo": [],
+   "cls": "knife",
+   "model": "weapons/models/knife/knife_default_ct/weapon_knife_default_ct.vmdl_c",
+   "clips": {
+    "idle": "idle_knife",
+    "draw": "draw_knife",
+    "shoot": "light_miss1_knife",
+    "reload": null
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/knife/_default_knife/idle_knife.vnmclip_c",
+    "draw": "animation/anims/viewmodel/knife/_default_knife/draw_knife.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/knife/_default_knife/light_miss1_knife.vnmclip_c"
+   }
+  },
+  {
    "key": "glock18",
    "demo": [
     "Glock-18"

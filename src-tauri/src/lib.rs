@@ -1,5 +1,6 @@
 mod bodycam;
 mod bodycam_install;
+mod bodycam_stages;
 mod faceit;
 mod lobby;
 mod ice;
@@ -33,6 +34,14 @@ mod whisper;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  // проверка установки бодикама с нуля без окна (см. bodycam_install::install_test)
+  #[cfg(debug_assertions)]
+  if std::env::var_os("CF_INSTALL_TEST").is_some() {
+    let mut ctx = tauri::generate_context!();
+    ctx.config_mut().app.windows.clear();
+    let app = tauri::Builder::default().build(ctx).expect("tauri");
+    bodycam_install::install_test(app.handle());
+  }
   // Установленная программа и `tauri dev` с одним identifier делят папку WebView2, а значит и один
   // процесс движка — его владелец тот, кто открылся первым. tauri dev при пересборке убивает своё дерево
   // процессов вместе с движком, и у установленной копии остаётся чёрное окно. Отладочной сборке — своя папка.

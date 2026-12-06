@@ -17,11 +17,13 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 // Подними версию этапа, когда он начинает собирать что-то новое (например, гранаты и C4 в руках): у пользователей
 // пересоберётся только он. Новую большую вещь лучше сделать отдельным этапом — его докачают, не трогая остальное.
 // "copy" — наши файлы проекта (скрипты, материалы): они обновляются сами с каждой версией программы (sync_files).
-const STAGES: &[(&str, u32)] = &[("copy", 1), ("blender", 1), ("map", 1), ("hands", 1), ("nades", 1), ("agents", 1), ("shaders", 1)];
+// "rain" — стиль «Кино / после дождя» (копия карты Dust2_HQ + CC0-текстуры Poly Haven), рендер берёт его по умолчанию.
+// "shaders" — пробный рендер пары кадров: прогревает шейдеры и проверяет, что всё собранное работает вместе.
+const STAGES: &[(&str, u32)] = &[("copy", 1), ("blender", 1), ("map", 1), ("hands", 1), ("nades", 1), ("agents", 1), ("rain", 1), ("shaders", 1)];
 const STATE_FILE: &str = "clipforge_install.json";
 const PROJECT: &str = "CS2Cine";
 // примерно столько занимает собранный проект с исходниками моделей
-const NEED_GB: f64 = 15.0;
+const NEED_GB: f64 = 25.0;
 
 fn project_dir(dir: &str) -> PathBuf {
     PathBuf::from(dir.trim()).join(PROJECT)
@@ -53,7 +55,7 @@ fn write_state(proj: &Path, st: &State) -> Result<(), String> {
     fs::write(proj.join(STATE_FILE), v.to_string()).map_err(|e| format!("не удалось записать {STATE_FILE}: {e}"))
 }
 
-fn app_version(app: &AppHandle) -> String {
+fn app_version<R: tauri::Runtime>(app: &AppHandle<R>) -> String {
     app.package_info().version.to_string()
 }
 
@@ -138,9 +140,7 @@ pub async fn bodycam_install_info(app: AppHandle, dir: String, cs2: String) -> I
 pub struct InstallJob {
     // папка, внутри которой появится CS2Cine (например D:\clipforge)
     dir: String,
-    #[allow(dead_code)]
     engine: String,
-    #[allow(dead_code)]
     cs2: String,
 }
 
@@ -152,7 +152,7 @@ struct Progress {
 }
 
 // Проект в ресурсах установленной программы; в отладке — прямо из репозитория
-fn bundled_project(app: &AppHandle) -> Option<PathBuf> {
+fn bundled_project<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().resource_dir().ok().map(|d| d.join("ue").join(PROJECT))
         .filter(|p| p.join("CS2Cine.uproject").exists())
         .or_else(|| Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("ue").join(PROJECT)).filter(|p| p.join("CS2Cine.uproject").exists()))
@@ -181,7 +181,7 @@ fn copy_project(src: &Path, dst: &Path, mut progress: impl FnMut(u64, u64)) -> R
     Ok(())
 }
 
-fn install(app: &AppHandle, j: InstallJob) -> Result<String, String> {
+fn install<R: tauri::Runtime>(app: &AppHandle<R>, j: InstallJob) -> Result<String, String> {
     let emit = |stage: &'static str, done: u64, total: u64| { let _ = app.emit("bodycam-install", Progress { stage, done, total }); };
     if j.dir.trim().is_empty() { return Err("не выбрана папка для установки".into()); }
     let proj = project_dir(&j.dir);
@@ -192,15 +192,37 @@ fn install(app: &AppHandle, j: InstallJob) -> Result<String, String> {
             return Err(format!("на диске свободно {:.1} ГБ, нужно ~{NEED_GB:.0} ГБ", free as f64 / 1e9));
         }
     }
+    // инструменты для этапов из CS2 — по первому требованию (копирование их не ждёт)
+    let mut tools: Option<(PathBuf, PathBuf, PathBuf)> = None;
     for stage in pending(&st, &ver) {
         if CANCEL.load(Ordering::SeqCst) { return Err("установка остановлена".into()); }
         emit(stage, 0, 0);
-        match stage {
-            "copy" => {
-                let src = bundled_project(app).ok_or("в программе нет проекта CS2Cine - переустанови clipforge")?;
-                copy_project(&src, &proj, |d, t| emit(stage, d, t))?;
+        if stage == "copy" {
+            let src = bundled_project(app).ok_or("в программе нет проекта CS2Cine - переустанови clipforge")?;
+            copy_project(&src, &proj, |d, t| emit(stage, d, t))?;
+        } else {
+            if tools.is_none() {
+                let engine = crate::bodycam::find_engine(&j.engine).ok_or("не найден Unreal Engine 5.8: поставь его через Epic Games Launcher")?;
+                let csgo = crate::scene3d::csgo_dir(&j.cs2).ok_or("не найдена CS2: укажи cs2.exe в «Настройках»")?;
+                let s2v = crate::scene3d::ensure_cli(app)?;
+                tools = Some((engine, csgo, s2v));
             }
-            _ => return Err(format!("этап \"{stage}\" еще не готов - появится в следующей версии")),
+            let (engine, csgo, s2v) = tools.clone().unwrap_or_default();
+            let progress = |d: u64, t: u64| emit(stage, d, t);
+            let c = crate::bodycam_stages::Ctx {
+                proj: proj.clone(), tools: PathBuf::from(j.dir.trim()).join("tools"), csgo, engine, s2v,
+                cancel: &CANCEL, progress: &progress,
+            };
+            match stage {
+                "blender" => crate::bodycam_stages::blender(&c)?,
+                "map" => crate::bodycam_stages::map(&c)?,
+                "hands" => crate::bodycam_stages::viewmodels(&c, false)?,
+                "nades" => crate::bodycam_stages::viewmodels(&c, true)?,
+                "agents" => crate::bodycam_stages::agents(&c)?,
+                "rain" => crate::bodycam_stages::rain(&c)?,
+                "shaders" => crate::bodycam_stages::shaders(&c)?,
+                _ => return Err(format!("неизвестный этап \"{stage}\"")),
+            }
         }
         let need = STAGES.iter().find(|(k, _)| *k == stage).map_or(1, |s| s.1);
         st.stages.insert(stage.to_string(), need);
@@ -234,4 +256,23 @@ pub fn bodycam_open(url: String) -> Result<(), String> {
         return Err("неизвестная ссылка".into());
     }
     Command::new("explorer").arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+// Проверка установки с нуля в пустую папку, как у нового пользователя (часы и ~20 ГБ), только в отладочной сборке:
+// CF_INSTALL_TEST=Z:/cf_install_test CF_TEST_ENGINE=Z:/UE5/UE_5.8 CF_TEST_CS2=<cs2.exe> target/debug/app.exe
+#[cfg(debug_assertions)]
+pub(crate) fn install_test<R: tauri::Runtime>(app: &AppHandle<R>) -> ! {
+    use tauri::Listener;
+    let last = std::sync::Mutex::new(String::new());
+    app.listen("bodycam-install", move |e| {
+        let p: serde_json::Value = serde_json::from_str(e.payload()).unwrap_or_default();
+        let st = p["stage"].as_str().unwrap_or("").to_string();
+        let mut l = last.lock().unwrap();
+        if *l != st { eprintln!("STAGE {st}"); *l = st; }
+    });
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let job = InstallJob { dir: env("CF_INSTALL_TEST"), engine: env("CF_TEST_ENGINE"), cs2: env("CF_TEST_CS2") };
+    let r = install(app, job);
+    eprintln!("RESULT {r:?}");
+    std::process::exit(if r.is_ok() { 0 } else { 1 });
 }

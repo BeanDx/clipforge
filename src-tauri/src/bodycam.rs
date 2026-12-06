@@ -19,12 +19,12 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 // Карты, под которые в проекте собран уровень (/Game/Maps/<имя>). Остальные — позже
 pub const MAPS: &[(&str, &str)] = &[("de_dust2", "Dust2")];
 // уровень стиля «Кино / после дождя» (только Dust2)
-const RAIN_LEVEL: &str = "Dust2_HQ";
+pub(crate) const RAIN_LEVEL: &str = "Dust2_HQ";
 const ENGINE_VER: &str = "5.8";
 const FPS: i64 = 30;
 const TICKRATE: f64 = 64.0;
 
-fn cmd_exe(engine: &Path) -> PathBuf {
+pub(crate) fn cmd_exe(engine: &Path) -> PathBuf {
     engine.join("Engine").join("Binaries").join("Win64").join("UnrealEditor-Cmd.exe")
 }
 
@@ -63,7 +63,7 @@ fn engine_version(engine: &Path) -> Option<String> {
     Some(format!("{}.{}", v["MajorVersion"].as_u64()?, v["MinorVersion"].as_u64()?))
 }
 
-fn find_engine(hint: &str) -> Option<PathBuf> {
+pub(crate) fn find_engine(hint: &str) -> Option<PathBuf> {
     let hint = hint.trim();
     if !hint.is_empty() {
         // можно указать и сам UnrealEditor.exe — поднимаемся до корня движка
@@ -142,9 +142,9 @@ pub async fn bodycam_status(app: AppHandle, engine: String, project: String, hla
             need_ver: ENGINE_VER,
             project: proj.as_ref().map(|p| p.display().to_string()),
             scripts: ["Scripts/scene.py", "Scripts/look_bodycam.env", "Scripts/comp_bodycam.txt"].iter().all(|f| has(f)),
-            vm: (has("Content/VM_vm_ak47/vm_ak47_Anim.uasset") && local_clipforge().join("viewmodel").join("vm_ak47_clips.json").exists())
+            vm: (has("Content/VM_vm_ak47/vm_ak47_Anim.uasset") && (has("Saved/clips/viewmodel/vm_ak47_clips.json") || local_clipforge().join("viewmodel").join("vm_ak47_clips.json").exists()))
                 || (has("Content/ViewmodelFBX/vm_ak47_Anim.uasset") && local_clipforge().join("viewmodel").join("vm_clips.json").exists()),
-            agents: local_clipforge().join("agent").join("agent_t_clips.json").exists(),
+            agents: has("Saved/clips/agent/agent_t_clips.json") || local_clipforge().join("agent").join("agent_t_clips.json").exists(),
             maps,
             editor_open: crate::render::process_running("UnrealEditor.exe"),
             gpu: gpu.as_ref().map(|g| g.0.clone()),
@@ -224,7 +224,7 @@ struct Progress {
 }
 
 // Переменные вида из look_bodycam.env: строки «export A=1 B="2,3"»
-fn read_env(file: &Path) -> Vec<(String, String)> {
+pub(crate) fn read_env(file: &Path) -> Vec<(String, String)> {
     let Ok(text) = fs::read_to_string(file) else { return vec![] };
     let mut out = vec![];
     for line in text.lines() {
@@ -264,7 +264,7 @@ fn run_ue(mut cmd: Command, log: &Path, mut tick: impl FnMut()) -> Result<(), St
 }
 
 // Последние ошибки из лога UE — чтобы в сообщении было, на чём споткнулось
-fn log_errors(log: &Path) -> String {
+pub(crate) fn log_errors(log: &Path) -> String {
     let text = fs::read(log).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
     let errs: Vec<&str> = text.lines()
         .filter(|l| l.contains("LogPython: Error") || l.contains("Traceback") || l.contains("Error:") && l.contains("Python"))

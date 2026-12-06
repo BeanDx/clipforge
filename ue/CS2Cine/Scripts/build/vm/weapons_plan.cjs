@@ -48,6 +48,14 @@ const NADES = [
   ["c4", "c4", "weapon_c4", "equipment/c4", ["C4 Explosive", "C4"]],
 ];
 const plan = [], skipped = [];
+// AK, Deagle и нож — первыми и вручную: у ножа нет перезарядки, у AK и Deagle клипы не по общему шаблону
+const BASE = [
+  ["ak47", ["AK-47"], "rifle", "weapons/models/ak47/weapon_rif_ak47.vmdl_c", "rifle/rifle_ak", { idle: "idle_ak", draw: "draw_ak", shoot: "shoot1_ak", reload: "reload_ak" }],
+  ["deagle", ["Desert Eagle"], "pistol", "weapons/models/deagle/weapon_pist_deagle.vmdl_c", "pistol/pistol_deagle", { idle: "idle_deagle", draw: "draw_deagle", shoot: "shoot1_deagle", reload: "reload_deagle" }],
+  ["knife", [], "knife", "weapons/models/knife/knife_default_ct/weapon_knife_default_ct.vmdl_c", "knife/_default_knife", { idle: "idle_knife", draw: "draw_knife", shoot: "light_miss1_knife", reload: null }],
+];
+for (const [key, demo, cls, model, cdir, clips] of BASE)
+  plan.push({ key, demo, cls, model, clips, paths: Object.fromEntries(Object.entries(clips).filter(([, c]) => c).map(([k, c]) => [k, `animation/anims/viewmodel/${cdir}/${c}.vnmclip_c`])) });
 for (const [key, mdir, mfile, cdir, demo, cls] of W) {
   const model = `weapons/models/${mdir}/${mfile}.vmdl_c`;
   const pre = `animation/anims/viewmodel/${cdir}/`;

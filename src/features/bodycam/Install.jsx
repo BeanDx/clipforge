@@ -69,7 +69,7 @@ export default function Install({ Frame, st, cfg, put, paths, onCheck, checking,
 
   return (
     <Frame title={tr("Установка бодикама")} className="span-2 bc-inst"
-      meta={busy ? tr("устанавливаю...") : updating ? tr("обновить: {0}", outdated.size) : partial ? tr("пройдено {0} из {1}", finished, STAGES.length) : tr("~1 ч · ~15 ГБ")}
+      meta={busy ? tr("устанавливаю...") : updating ? tr("обновить: {0}", outdated.size) : partial ? tr("пройдено {0} из {1}", finished, STAGES.length) : tr("~30 мин · ~25 ГБ")}
       help={tr("Карту, руки, оружие и модели игроков нельзя распространять вместе с программой - их делает установка прямо из твоего CS2. Сам Unreal Engine тоже ставится отдельно, через Epic Games Launcher.")}>
       <ol className="bc-inst__steps">
         {/* шаг 1: движок */}
@@ -103,7 +103,7 @@ export default function Install({ Frame, st, cfg, put, paths, onCheck, checking,
           <span className="bc-step__n mono">2</span>
           <div className="bc-step__body">
             <b>{tr("Куда поставить")}</b>
-            <span className="bc-step__hint">{tr("Нужно ~15 ГБ. Лучше быстрый SSD: Unreal постоянно читает проект во время рендера.")}</span>
+            <span className="bc-step__hint">{tr("Нужно ~25 ГБ. Лучше быстрый SSD: Unreal постоянно читает проект во время рендера.")}</span>
             <div className="bc-drives" role="radiogroup" aria-label={tr("Диск")}>
               {(info?.drives || []).map((d) => {
                 const on = drive?.root === d.root;

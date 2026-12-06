@@ -28,7 +28,7 @@ fn cli_dir() -> PathBuf {
     base().join("s2v").join(S2V_VERSION)
 }
 
-pub(crate) fn ensure_cli(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn ensure_cli<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = cli_dir();
     let exe = dir.join("Source2Viewer-CLI.exe");
     if exe.is_file() { return Ok(exe); }

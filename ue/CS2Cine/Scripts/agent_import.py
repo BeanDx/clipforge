@@ -1,5 +1,5 @@
 import unreal, os
-SRC = os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "agent", "agent_t.fbx")
+SRC = os.path.join(os.environ.get("CF_AGSRC") or os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "agent"), "agent_t.fbx")
 DEST = "/Game/AgentT"
 lib = unreal.EditorAssetLibrary
 if lib.does_directory_exist(DEST): lib.delete_directory(DEST)

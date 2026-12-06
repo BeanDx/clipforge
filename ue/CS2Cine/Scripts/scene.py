@@ -344,7 +344,9 @@ if any(ZF):
 # ---- 3D-руки с оружием (viewmodel CS2) на камере: смена оружия, доставание, выстрелы, перезарядка — по демке ----
 # Каждое оружие — свой скелетный меш (руки + перчатки + оружие) и одна анимация со всеми клипами подряд
 # (*_clips.json: смещения в кадрах). Неактивное оружие сжимается в 0 масштабом на дорожке трансформации.
-VMDIR = os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "viewmodel")
+# смещения клипов: проект из установки держит их у себя (Saved/clips), проект разработчика — в %LOCALAPPDATA%\clipforge
+_CLIPS = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()).rstrip("/") + "/Saved/clips"
+VMDIR = _CLIPS + "/viewmodel" if os.path.isdir(_CLIPS + "/viewmodel") else os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "viewmodel")
 # Руки CS2 со всеми пушками: AK, нож и Deagle собраны вручную, остальные — по weapons_plan.json (build_all.sh -> vm_import_batch.py).
 # Все пересобраны со скрутками предплечья (merge.js) в /Game/VM_vm_*; старый AK в /Game/ViewmodelFBX — запасной.
 _AK_NEW = lib.does_asset_exist("/Game/VM_vm_ak47/vm_ak47_Anim")
@@ -656,7 +658,7 @@ def smoke_hides(t, x, y, z):
     return False
 
 # ---- противники: 3D-агенты CS2 по демке (позиция, взгляд, бег/ходьба по 8 направлениям, стойка, смерть) ----
-AGDIR = os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "agent")
+AGDIR = _CLIPS + "/agent" if os.path.isdir(_CLIPS + "/agent") else os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "agent")
 AG_BAKE = os.environ.get("CF_AGBAKE") == "1"
 if AG_BAKE:  # agent_bake.py: прицел, выстрелы, наклон по pitch — под этот кусок
     AG_MESH, AG_ANIM = "/Game/AgentBake/agent_bake", "/Game/AgentBake/agent_bake_Anim"

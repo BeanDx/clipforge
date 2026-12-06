@@ -794,6 +794,15 @@ fn node_command(script: &str) -> (Command, PathBuf) {
     (Command::new("node"), Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("scripts").join(script))
 }
 
+// node.exe программы (в установленной — свой из ресурсов parser, в отладке — системный): для скриптов вне scripts/
+pub(crate) fn node_exe() -> Command {
+    if let (false, Some(dir)) = (cfg!(debug_assertions), PARSER_DIR.get()) {
+        let node = dir.join("node.exe");
+        if node.exists() { return Command::new(node); }
+    }
+    Command::new("node")
+}
+
 pub(crate) fn run_node(script: &str, args: &[&str]) -> Result<String, String> {
     let (mut cmd, script) = node_command(script);
     cmd.arg(script).args(args);

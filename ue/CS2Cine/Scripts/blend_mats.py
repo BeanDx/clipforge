@@ -3,7 +3,7 @@
 # перепривязка 71 материала карты на него. Текстуры второго слоя и маски импортируются в /Game/Dust2/Layers.
 import unreal, json, os
 
-MAP_DIR = os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "maps", "de_dust2")
+MAP_DIR = os.environ.get("CF_MAPSRC") or os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "maps", "de_dust2")
 MASTER = "/Game/Materials/M_CS2Blend"
 LAYERS = "/Game/Dust2/Layers"
 lib = unreal.EditorAssetLibrary

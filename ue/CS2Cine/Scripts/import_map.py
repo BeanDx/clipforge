@@ -2,7 +2,9 @@
 # Запуск: UnrealEditor-Cmd.exe CS2Cine.uproject -ExecutePythonScript="Scripts/import_map.py" -unattended
 import unreal, time, os
 
-GLTF = os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "maps", "de_dust2", os.environ.get("CF_GLTF", "de_dust2_ue.gltf"))
+# CF_MAPSRC — папка выгрузки карты (установка: <проект>/Saved/map_src/de_dust2)
+MAP_DIR = os.environ.get("CF_MAPSRC") or os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "maps", "de_dust2")
+GLTF = os.path.join(MAP_DIR, os.environ.get("CF_GLTF", "de_dust2_ue.gltf"))
 LEVEL = "/Game/Maps/Dust2"
 DEST = "/Game/Dust2"
 
