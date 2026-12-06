@@ -1,0 +1,625 @@
+{
+ "plan": [
+  {
+   "key": "glock18",
+   "demo": [
+    "Glock-18"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/glock18/weapon_pist_glock18.vmdl_c",
+   "clips": {
+    "idle": "idle_glock",
+    "draw": "draw_glock",
+    "shoot": "shoot1_glock",
+    "reload": "reload_glock"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/pistol_glock18/idle_glock.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/pistol_glock18/draw_glock.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/pistol_glock18/shoot1_glock.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/pistol_glock18/reload_glock.vnmclip_c"
+   }
+  },
+  {
+   "key": "hkp2000",
+   "demo": [
+    "P2000"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/hkp2000/weapon_pist_hkp2000.vmdl_c",
+   "clips": {
+    "idle": "idle_hkp",
+    "draw": "draw_hkp",
+    "shoot": "shoot1_hkp",
+    "reload": "reload_hkp"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/pistol_hkp2000/idle_hkp.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/pistol_hkp2000/draw_hkp.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/pistol_hkp2000/shoot1_hkp.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/pistol_hkp2000/reload_hkp.vnmclip_c"
+   }
+  },
+  {
+   "key": "usp_silencer",
+   "demo": [
+    "USP-S"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/usp_silencer/weapon_pist_usp_silencer.vmdl_c",
+   "clips": {
+    "idle": "idle_pistol",
+    "draw": "draw_silenced_pistol",
+    "shoot": "shoot1_pistol",
+    "reload": "reload_pistol"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/_default_pistol/idle_pistol.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/_default_pistol/draw_silenced_pistol.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/_default_pistol/shoot1_pistol.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/_default_pistol/reload_pistol.vnmclip_c"
+   }
+  },
+  {
+   "key": "p250",
+   "demo": [
+    "P250"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/p250/weapon_pist_p250.vmdl_c",
+   "clips": {
+    "idle": "idle_p250",
+    "draw": "draw_p250",
+    "shoot": "shoot1_p250",
+    "reload": "reload_p250"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/pistol_p250/idle_p250.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/pistol_p250/draw_p250.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/pistol_p250/shoot1_p250.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/pistol_p250/reload_p250.vnmclip_c"
+   }
+  },
+  {
+   "key": "fiveseven",
+   "demo": [
+    "Five-SeveN"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/fiveseven/weapon_pist_fiveseven.vmdl_c",
+   "clips": {
+    "idle": "idle_fiveseven",
+    "draw": "draw_fiveseven",
+    "shoot": "shoot1_fiveseven",
+    "reload": "reload_fiveseven"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/pistol_fiveseven/idle_fiveseven.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/pistol_fiveseven/draw_fiveseven.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/pistol_fiveseven/shoot1_fiveseven.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/pistol_fiveseven/reload_fiveseven.vnmclip_c"
+   }
+  },
+  {
+   "key": "tec9",
+   "demo": [
+    "Tec-9"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/tec9/weapon_pist_tec9.vmdl_c",
+   "clips": {
+    "idle": "idle_tec9",
+    "draw": "draw_tec9",
+    "shoot": "shoot1_tec9",
+    "reload": "reload_tec9"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/pistol_tec9/idle_tec9.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/pistol_tec9/draw_tec9.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/pistol_tec9/shoot1_tec9.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/pistol_tec9/reload_tec9.vnmclip_c"
+   }
+  },
+  {
+   "key": "cz75a",
+   "demo": [
+    "CZ75-Auto"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/cz75a/weapon_pist_cz75a.vmdl_c",
+   "clips": {
+    "idle": "idle_cz75a",
+    "draw": "draw_cz75a",
+    "shoot": "shoot1_cz75a",
+    "reload": "reload_cz75a"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/pistol_cz75a/idle_cz75a.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/pistol_cz75a/draw_cz75a.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/pistol_cz75a/shoot1_cz75a.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/pistol_cz75a/reload_cz75a.vnmclip_c"
+   }
+  },
+  {
+   "key": "revolver",
+   "demo": [
+    "R8 Revolver"
+   ],
+   "cls": "pistol",
+   "model": "weapons/models/revolver/weapon_pist_revolver.vmdl_c",
+   "clips": {
+    "idle": "idle_revolver",
+    "draw": "draw_revolver",
+    "shoot": "shoot1_revolver",
+    "reload": "reload_revolver"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/pistol/pistol_revolver/idle_revolver.vnmclip_c",
+    "draw": "animation/anims/viewmodel/pistol/pistol_revolver/draw_revolver.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/pistol/pistol_revolver/shoot1_revolver.vnmclip_c",
+    "reload": "animation/anims/viewmodel/pistol/pistol_revolver/reload_revolver.vnmclip_c"
+   }
+  },
+  {
+   "key": "m4a4",
+   "demo": [
+    "M4A4"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/m4a4/weapon_rif_m4a4.vmdl_c",
+   "clips": {
+    "idle": "idle_m4a4",
+    "draw": "draw_m4a4",
+    "shoot": "shoot1_m4a4",
+    "reload": "reload_m4a4"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_m4a4/idle_m4a4.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_m4a4/draw_m4a4.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_m4a4/shoot1_m4a4.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_m4a4/reload_m4a4.vnmclip_c"
+   }
+  },
+  {
+   "key": "m4a1_silencer",
+   "demo": [
+    "M4A1-S"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/m4a1_silencer/weapon_rif_m4a1_silencer.vmdl_c",
+   "clips": {
+    "idle": "idle_rifle",
+    "draw": "draw_rifle",
+    "shoot": "shoot1_rifle",
+    "reload": "reload_rifle"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/_default_rifle/idle_rifle.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/_default_rifle/draw_rifle.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/_default_rifle/shoot1_rifle.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/_default_rifle/reload_rifle.vnmclip_c"
+   }
+  },
+  {
+   "key": "famas",
+   "demo": [
+    "FAMAS"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/famas/weapon_rif_famas.vmdl_c",
+   "clips": {
+    "idle": "idle_famas",
+    "draw": "draw_famas",
+    "shoot": "shoot1_famas",
+    "reload": "reload_famas"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_famas/idle_famas.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_famas/draw_famas.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_famas/shoot1_famas.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_famas/reload_famas.vnmclip_c"
+   }
+  },
+  {
+   "key": "galilar",
+   "demo": [
+    "Galil AR"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/galilar/weapon_rif_galilar.vmdl_c",
+   "clips": {
+    "idle": "idle_galilar",
+    "draw": "draw_galilar",
+    "shoot": "shoot1_galilar",
+    "reload": "reload_galilar"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_galilar/idle_galilar.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_galilar/draw_galilar.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_galilar/shoot1_galilar.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_galilar/reload_galilar.vnmclip_c"
+   }
+  },
+  {
+   "key": "aug",
+   "demo": [
+    "AUG"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/aug/weapon_rif_aug.vmdl_c",
+   "clips": {
+    "idle": "idle_aug",
+    "draw": "draw_aug",
+    "shoot": "shoot1_aug",
+    "reload": "reload_aug"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_aug/idle_aug.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_aug/draw_aug.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_aug/shoot1_aug.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_aug/reload_aug.vnmclip_c"
+   }
+  },
+  {
+   "key": "sg556",
+   "demo": [
+    "SG 553"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/sg556/weapon_rif_sg556.vmdl_c",
+   "clips": {
+    "idle": "idle_sg556",
+    "draw": "draw_sg556",
+    "shoot": "shoot1_sg556",
+    "reload": "reload_sg556"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_sg556/idle_sg556.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_sg556/draw_sg556.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_sg556/shoot1_sg556.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_sg556/reload_sg556.vnmclip_c"
+   }
+  },
+  {
+   "key": "awp",
+   "demo": [
+    "AWP"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/awp/weapon_snip_awp.vmdl_c",
+   "clips": {
+    "idle": "idle_awp",
+    "draw": "draw_awp",
+    "shoot": "shoot1_awp",
+    "reload": "reload_awp"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_awp/idle_awp.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_awp/draw_awp.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_awp/shoot1_awp.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_awp/reload_awp.vnmclip_c"
+   }
+  },
+  {
+   "key": "ssg08",
+   "demo": [
+    "SSG 08"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/ssg08/weapon_snip_ssg08.vmdl_c",
+   "clips": {
+    "idle": "idle_ssg08",
+    "draw": "draw_ssg08",
+    "shoot": "shoot1_ssg08",
+    "reload": "reload_ssg08"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_ssg08/idle_ssg08.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_ssg08/draw_ssg08.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_ssg08/shoot1_ssg08.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_ssg08/reload_ssg08.vnmclip_c"
+   }
+  },
+  {
+   "key": "scar20",
+   "demo": [
+    "SCAR-20"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/scar20/weapon_snip_scar20.vmdl_c",
+   "clips": {
+    "idle": "idle_scar20",
+    "draw": "draw_scar20",
+    "shoot": "shoot1_scar20",
+    "reload": "reload_scar20"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_scar20/idle_scar20.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_scar20/draw_scar20.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_scar20/shoot1_scar20.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_scar20/reload_scar20.vnmclip_c"
+   }
+  },
+  {
+   "key": "g3sg1",
+   "demo": [
+    "G3SG1"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/g3sg1/weapon_snip_g3sg1.vmdl_c",
+   "clips": {
+    "idle": "idle1_g3sg1",
+    "draw": "draw_g3sg1",
+    "shoot": "shoot1_g3sg1",
+    "reload": "reload_g3sg1"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_g3sg1/idle1_g3sg1.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_g3sg1/draw_g3sg1.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_g3sg1/shoot1_g3sg1.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_g3sg1/reload_g3sg1.vnmclip_c"
+   }
+  },
+  {
+   "key": "mac10",
+   "demo": [
+    "MAC-10"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/mac10/weapon_smg_mac10.vmdl_c",
+   "clips": {
+    "idle": "idle_mac10",
+    "draw": "draw_mac10",
+    "shoot": "shoot1_mac10",
+    "reload": "reload_mac10"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_mac10/idle_mac10.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_mac10/draw_mac10.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_mac10/shoot1_mac10.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_mac10/reload_mac10.vnmclip_c"
+   }
+  },
+  {
+   "key": "mp9",
+   "demo": [
+    "MP9"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/mp9/weapon_smg_mp9.vmdl_c",
+   "clips": {
+    "idle": "idle_mp9",
+    "draw": "draw_mp9",
+    "shoot": "shoot1_mp9",
+    "reload": "reload_mp9"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_mp9/idle_mp9.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_mp9/draw_mp9.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_mp9/shoot1_mp9.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_mp9/reload_mp9.vnmclip_c"
+   }
+  },
+  {
+   "key": "mp7",
+   "demo": [
+    "MP7"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/mp7/weapon_smg_mp7.vmdl_c",
+   "clips": {
+    "idle": "idle_mp7",
+    "draw": "draw_mp7",
+    "shoot": "shoot1_mp7",
+    "reload": "reload_mp7"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_mp7/idle_mp7.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_mp7/draw_mp7.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_mp7/shoot1_mp7.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_mp7/reload_mp7.vnmclip_c"
+   }
+  },
+  {
+   "key": "mp5sd",
+   "demo": [
+    "MP5-SD"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/mp5sd/weapon_smg_mp5sd.vmdl_c",
+   "clips": {
+    "idle": "idle_mp5sd",
+    "draw": "draw_mp5sd",
+    "shoot": "shoot1_mp5sd",
+    "reload": "reload_mp5sd"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_mp5sd/idle_mp5sd.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_mp5sd/draw_mp5sd.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_mp5sd/shoot1_mp5sd.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_mp5sd/reload_mp5sd.vnmclip_c"
+   }
+  },
+  {
+   "key": "ump45",
+   "demo": [
+    "UMP-45"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/ump45/weapon_smg_ump45.vmdl_c",
+   "clips": {
+    "idle": "idle_ump45",
+    "draw": "draw_ump45",
+    "shoot": "shoot1_ump45",
+    "reload": "reload_ump45"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_ump45/idle_ump45.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_ump45/draw_ump45.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_ump45/shoot1_ump45.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_ump45/reload_ump45.vnmclip_c"
+   }
+  },
+  {
+   "key": "p90",
+   "demo": [
+    "P90"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/p90/weapon_smg_p90.vmdl_c",
+   "clips": {
+    "idle": "idle_p90",
+    "draw": "draw_p90",
+    "shoot": "shoot1_p90",
+    "reload": "reload_p90"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_p90/idle_p90.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_p90/draw_p90.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_p90/shoot1_p90.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_p90/reload_p90.vnmclip_c"
+   }
+  },
+  {
+   "key": "bizon",
+   "demo": [
+    "PP-Bizon"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/bizon/weapon_smg_bizon.vmdl_c",
+   "clips": {
+    "idle": "idle_bizon",
+    "draw": "draw_bizon",
+    "shoot": "shoot1_bizon",
+    "reload": "reload_bizon"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_bizon/idle_bizon.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_bizon/draw_bizon.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_bizon/shoot1_bizon.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_bizon/reload_bizon.vnmclip_c"
+   }
+  },
+  {
+   "key": "nova",
+   "demo": [
+    "Nova"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/nova/weapon_shot_nova.vmdl_c",
+   "clips": {
+    "idle": "idle_nova",
+    "draw": "draw_nova",
+    "shoot": "shoot1_nova",
+    "reload": "reload_nova"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_nova/idle_nova.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_nova/draw_nova.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_nova/shoot1_nova.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_nova/reload_nova.vnmclip_c"
+   }
+  },
+  {
+   "key": "xm1014",
+   "demo": [
+    "XM1014"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/xm1014/weapon_shot_xm1014.vmdl_c",
+   "clips": {
+    "idle": "idle_xm1014",
+    "draw": "draw_xm1014",
+    "shoot": "shoot1_xm1014",
+    "reload": "reload_xm1014"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_xm1014/idle_xm1014.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_xm1014/draw_xm1014.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_xm1014/shoot1_xm1014.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_xm1014/reload_xm1014.vnmclip_c"
+   }
+  },
+  {
+   "key": "sawedoff",
+   "demo": [
+    "Sawed-Off"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/sawedoff/weapon_shot_sawedoff.vmdl_c",
+   "clips": {
+    "idle": "idle_sawedoff",
+    "draw": "draw_sawedoff",
+    "shoot": "shoot1_sawedoff",
+    "reload": "reload_sawedoff"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_sawedoff/idle_sawedoff.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_sawedoff/draw_sawedoff.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_sawedoff/shoot1_sawedoff.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_sawedoff/reload_sawedoff.vnmclip_c"
+   }
+  },
+  {
+   "key": "mag7",
+   "demo": [
+    "MAG-7"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/mag7/weapon_shot_mag7.vmdl_c",
+   "clips": {
+    "idle": "idle_mag7",
+    "draw": "draw_mag7",
+    "shoot": "shoot1_mag7",
+    "reload": "reload_mag7"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_mag7/idle_mag7.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_mag7/draw_mag7.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_mag7/shoot1_mag7.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_mag7/reload_mag7.vnmclip_c"
+   }
+  },
+  {
+   "key": "m249",
+   "demo": [
+    "M249"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/m249/weapon_mach_m249.vmdl_c",
+   "clips": {
+    "idle": "idle1_m249",
+    "draw": "draw_m249",
+    "shoot": "shoot1_m249",
+    "reload": "reload_m249"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_m249/idle1_m249.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_m249/draw_m249.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_m249/shoot1_m249.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_m249/reload_m249.vnmclip_c"
+   }
+  },
+  {
+   "key": "negev",
+   "demo": [
+    "Negev"
+   ],
+   "cls": "rifle",
+   "model": "weapons/models/negev/weapon_mach_negev.vmdl_c",
+   "clips": {
+    "idle": "idle_negev",
+    "draw": "draw_negev",
+    "shoot": "shoot1_negev",
+    "reload": "reload_negev"
+   },
+   "paths": {
+    "idle": "animation/anims/viewmodel/rifle/rifle_negev/idle_negev.vnmclip_c",
+    "draw": "animation/anims/viewmodel/rifle/rifle_negev/draw_negev.vnmclip_c",
+    "shoot": "animation/anims/viewmodel/rifle/rifle_negev/shoot1_negev.vnmclip_c",
+    "reload": "animation/anims/viewmodel/rifle/rifle_negev/reload_negev.vnmclip_c"
+   }
+  }
+ ],
+ "skipped": []
+}

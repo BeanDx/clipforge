@@ -10,15 +10,13 @@ import { mapName } from "../match/dossier";
 import Scene3DButton from "../scene3d/Scene3DButton";
 import posterImg from "../../assets/previews/bodycam.webp";
 import loopVideo from "../../assets/previews/bodycam.webm";
-import handsCs from "../../assets/previews/hands-cs.webp";
-import handsMh from "../../assets/previews/hands-mh.webp";
 import "./bodycam.css";
 
 // карты в том же порядке, что в пуле; ready — есть уровень в проекте (bodycam.rs MAPS)
 const POOL = ["de_dust2", "de_mirage", "de_inferno", "de_nuke", "de_ancient", "de_anubis", "de_train", "de_overpass"];
 const SUPPORTED = ["de_dust2"];
 const KEY = "cf-bodycam";
-const DEFAULTS = { engine: "", project: "", quality: "final", shake: 1, tracers: true, smoke: true, hands: "cs" };
+const DEFAULTS = { engine: "", project: "", quality: "final", shake: 1, tracers: true, smoke: true };
 const load = () => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return DEFAULTS; } };
 // секунд на кадр по замерам (816 кадров финала ≈ 8 мин на RTX) и время на сборку сцены и прогрев
 // замер 2026-12-05: RX 9070 GRE 12 ГБ — финал 0.42 с/кадр, сцена ~30 с, прогрев ~15 с, чистка кадров и ffmpeg ~1 мин
@@ -57,7 +55,7 @@ function Req({ state, title, detail, fix, children }) {
   );
 }
 
-export default function Bodycam({ Frame, Hint, Slider, Toggle, demo, demoTitle, opening, info, players, playerId, setPlayerId, clips, archive, onOpenDemo, onPickFile, paths, fov, onOpenClip }) {
+export default function Bodycam({ Frame, Slider, Toggle, demo, demoTitle, opening, info, players, playerId, setPlayerId, clips, archive, onOpenDemo, onPickFile, paths, fov, onOpenClip }) {
   useLang();
   const [cfg, setCfg] = useState(load);
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch { /* приватный режим */ } }, [cfg]);
@@ -122,7 +120,7 @@ export default function Bodycam({ Frame, Hint, Slider, Toggle, demo, demoTitle, 
     return {
       engine: !st.engine ? "bad" : verOk ? "ok" : "warn",
       project: st.project && st.scripts ? "ok" : "bad",
-      hands: (cfg.hands === "cs" ? st.vm : st.hands) ? "ok" : "bad",
+      hands: st.vm ? "ok" : "bad",
       agents: st.agents ? "ok" : "warn",
       gpu: vram == null ? "warn" : vram >= VRAM_FINAL_GB ? "ok" : vram >= VRAM_DRAFT_GB ? "warn" : "bad",
       ram: st.ram_gb == null ? "warn" : st.ram_gb >= RAM_OK_GB ? "ok" : st.ram_gb >= RAM_MIN_GB ? "warn" : "bad",
@@ -130,7 +128,7 @@ export default function Bodycam({ Frame, Hint, Slider, Toggle, demo, demoTitle, 
       ffmpeg: st.ffmpeg ? "ok" : "bad",
       editor: st.editor_open ? "warn" : "ok",
     };
-  }, [st, needGb, cfg.hands]);
+  }, [st, needGb]);
   const blocking = !reqs || ["engine", "project", "hands", "ffmpeg"].some((k) => reqs[k] === "bad");
   const allOk = reqs && Object.values(reqs).every((v) => v === "ok");
 
@@ -148,7 +146,7 @@ export default function Bodycam({ Frame, Hint, Slider, Toggle, demo, demoTitle, 
       const file = await invoke("bodycam_render", {
         job: {
           demo: demo.path, steamid: String(playerId), start: sel.start, end: sel.end,
-          engine: cfg.engine, project: cfg.project, hlae: paths.hlae, cs2: paths.cs2 || "", out: paths.out || "", hands: cfg.hands,
+          engine: cfg.engine, project: cfg.project, hlae: paths.hlae, cs2: paths.cs2 || "", out: paths.out || "",
           quality: cfg.quality, shake: cfg.shake, tracers: cfg.tracers, smoke: cfg.smoke,
         },
       });
@@ -182,9 +180,9 @@ export default function Bodycam({ Frame, Hint, Slider, Toggle, demo, demoTitle, 
         <div className="bc-hero__text">
           <span className="bc-hero__rec mono"><i />REC · BWC-X1</span>
           <h2>{tr("Бодикам")} <em className="mono">beta</em></h2>
-          <p>{tr("Момент из демки как запись нательной камеры: фишай 120°, тряска шага, живые руки на AK-47, трассеры, объёмный дым и таймстамп в углу. Рендер идёт в Unreal Engine 5 со светом Lumen - это не запись из CS2, а честная пересборка сцены.")}</p>
+          <p>{tr("Момент из демки как запись нательной камеры: фишай 120°, тряска шага, руки и оружие из игры, трассеры, объёмный дым и таймстамп в углу. Рендер идёт в Unreal Engine 5 со светом Lumen - это не запись из CS2, а честная пересборка сцены.")}</p>
           <ul className="bc-hero__chips mono">
-            <li>Unreal Engine 5.8</li><li>Lumen + RT</li><li>MetaHuman</li><li>{tr("30 fps · 1080p")}</li>
+            <li>Unreal Engine 5.8</li><li>Lumen + RT</li><li>{tr("Руки из CS2")}</li><li>{tr("30 fps · 1080p")}</li>
           </ul>
         </div>
       </section>
@@ -212,15 +210,9 @@ export default function Bodycam({ Frame, Hint, Slider, Toggle, demo, demoTitle, 
                   {cfg.project && <button type="button" className="chip" onClick={() => put("project", "")}>{tr("Искать сам")}</button>}
                 </span>
               </Req>
-              {cfg.hands === "cs" ? (
-                <Req state={reqs.hands} title={tr("Руки CS2: все пушки и нож")}
-                  detail={st.vm ? tr("viewmodel из игры с анимациями") : tr("нет Content/VM_vm_ak47")}
-                  fix={tr("Модели рук, перчаток и оружия от первого лица из CS2 - часть проекта CS2Cine")} />
-              ) : (
-                <Req state={reqs.hands} title={tr("Руки: MetaHuman с AK-47")}
-                  detail={st.hands ? tr("поза хвата, палец на спуске") : tr("нет Content/Bodycam/MH_Built")}
-                  fix={tr("Собранный MetaHuman и поза A_MH_HoldAK - часть проекта CS2Cine")} />
-              )}
+              <Req state={reqs.hands} title={tr("Руки CS2: все пушки и нож")}
+                detail={st.vm ? tr("viewmodel из игры с анимациями") : tr("нет Content/VM_vm_ak47")}
+                fix={tr("Модели рук, перчаток и оружия от первого лица из CS2 - часть проекта CS2Cine")} />
               <Req state={reqs.agents} title={tr("Модели соперников")}
                 detail={st.agents ? tr("agent_t с бегом, ходьбой и смертью") : tr("нет анимаций agent_t")}
                 fix={tr("Без них рендер пойдет, но соперников в кадре не будет")} />
@@ -343,34 +335,13 @@ export default function Bodycam({ Frame, Hint, Slider, Toggle, demo, demoTitle, 
                 })}
               </ul>
             )}
-            <p className="bc-note mono dim">{cfg.hands === "cs"
-              ? tr("В руках то же оружие, что в демке: все пушки CS2 и нож. Dual Berettas пока показываются как Deagle, гранаты - руками с ножом.")
-              : tr("В руках модель всегда с AK-47 - лучше всего выглядят моменты, где игрок стреляет из AK.")}</p>
+            <p className="bc-note mono dim">{tr("В руках то же оружие, что в демке: все пушки CS2 и нож. Dual Berettas пока показываются как Deagle, гранаты - руками с ножом.")}</p>
           </>
         )}
       </Frame>
 
       {/* настройки */}
       <Frame title={tr("Камера и эффекты")} className="span-2">
-        <div className="bc-field">
-          <span className="bc-field__label">
-            {tr("Руки")}
-            <Hint text={tr("Слева руки CS2: модели от первого лица прямо из игры, с анимациями выстрела, перезарядки и смены на нож, камера на шлеме. Справа MetaHuman: живые руки на AK, камера на груди - реалистичнее, но вблизи объектива рука выглядит крупно.")}
-              preview={<span className="bc-pv"><img src={handsCs} alt="" /><img src={handsMh} alt="" /></span>} />
-          </span>
-          <div className="bc-hands" role="radiogroup" aria-label={tr("Руки")}>
-            {[["cs", handsCs, tr("Руки CS2"), tr("модели из игры · все пушки · камера на шлеме")],
-              ["mh", handsMh, "MetaHuman", tr("живые руки · камера на груди")]].map(([k, img, n, d]) => (
-              <button key={k} type="button" role="radio" aria-checked={cfg.hands === k}
-                className={`bc-hand ${cfg.hands === k ? "is-on" : ""}`} onClick={() => put("hands", k)}>
-                <img className="bc-hand__img" src={img} alt="" />
-                <span className="bc-hand__shade" />
-                <i className="bc-hand__check" />
-                <span className="bc-hand__txt"><b>{n}</b><span className="mono">{d}</span></span>
-              </button>
-            ))}
-          </div>
-        </div>
         <div className="bc-field bc-field--row">
           <span className="bc-field__label">{tr("Качество")}</span>
           <div className="bc-seg" role="radiogroup" aria-label={tr("Качество")}>

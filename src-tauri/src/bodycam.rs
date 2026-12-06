@@ -1,5 +1,5 @@
 // «Бодикам»: отрезок демки рендерится в Unreal Engine 5 как запись нательной камеры.
-// Сцену строит проект CS2Cine (Scripts/scene.py: карта, свет, руки MetaHuman с AK-47, соперники, смоки,
+// Сцену строит проект CS2Cine (Scripts/scene.py: карта, свет, руки и оружие CS2, соперники, смоки,
 // трассеры), кадры пишет Movie Render Queue, видео с таймстампом собирает ffmpeg.
 // Порядок: scripts/bodycam.cjs (данные из демки) → UnrealEditor-Cmd + scene.py (сцена и секвенция)
 // → UnrealEditor-Cmd -game с MRQ (PNG-кадры) → ffmpeg (Scripts/comp_bodycam.txt) → mp4 в папке клипов.
@@ -99,8 +99,6 @@ pub struct Status {
     project: Option<String>,
     // Scripts/scene.py, look_bodycam.env, comp_bodycam.txt
     scripts: bool,
-    // руки: собранный MetaHuman с позой под AK-47 (Content/Bodycam/MH_Built)
-    hands: bool,
     // руки CS2: viewmodel всех пушек и ножа с анимациями (Content/VM_vm_* + клипы в %LOCALAPPDATA%\clipforge\viewmodel)
     vm: bool,
     // модели соперников с анимациями (agent_t в %LOCALAPPDATA%\clipforge\agent)
@@ -136,7 +134,6 @@ pub async fn bodycam_status(app: AppHandle, engine: String, project: String, hla
             need_ver: ENGINE_VER,
             project: proj.as_ref().map(|p| p.display().to_string()),
             scripts: ["Scripts/scene.py", "Scripts/look_bodycam.env", "Scripts/comp_bodycam.txt"].iter().all(|f| has(f)),
-            hands: has("Content/Bodycam/MH_Built") && has("Content/Bodycam/A_MH_HoldAK.uasset"),
             vm: (has("Content/VM_vm_ak47/vm_ak47_Anim.uasset") && local_clipforge().join("viewmodel").join("vm_ak47_clips.json").exists())
                 || (has("Content/ViewmodelFBX/vm_ak47_Anim.uasset") && local_clipforge().join("viewmodel").join("vm_clips.json").exists()),
             agents: local_clipforge().join("agent").join("agent_t_clips.json").exists(),
@@ -150,7 +147,7 @@ pub async fn bodycam_status(app: AppHandle, engine: String, project: String, hla
             running: RUNNING.load(Ordering::SeqCst),
         }
     }).await.unwrap_or_else(|_| Status {
-        engine: None, engine_ver: None, need_ver: ENGINE_VER, project: None, scripts: false, hands: false, vm: false, agents: false,
+        engine: None, engine_ver: None, need_ver: ENGINE_VER, project: None, scripts: false, vm: false, agents: false,
         maps: vec![], editor_open: false, gpu: None, vram_gb: None, ram_gb: None, free_gb: None, ffmpeg: false, running: false,
     })
 }
@@ -184,8 +181,6 @@ pub struct Job {
     shake: f64,
     tracers: bool,
     smoke: bool,
-    // руки: cs — viewmodel CS2 (AK, нож), камера у головы; mh — MetaHuman, камера на груди
-    hands: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -395,21 +390,14 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
         return Err(format!("карта {map} пока не поддерживается: в проекте есть только {}", MAPS.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
     }
     let total = ((j.end - j.start) as f64 / TICKRATE * FPS as f64) as i64 + 1;
-    // MetaHuman держит только AK-47 — другое оружие разойдётся с кадром. У рук CS2 модели есть у всех пушек
-    // (scene.py + weapons_plan.json), кроме Dual Berettas (показываются как Deagle); гранаты и C4 — руки с ножом
+    // модели есть у всех пушек (scene.py + weapons_plan.json), кроме Dual Berettas (показываются как Deagle);
+    // гранаты и C4 — руки с ножом
     if let Some(w) = info["weapons"].as_object() {
         let all: u64 = w.values().filter_map(|v| v.as_u64()).sum();
         let part = |f: &dyn Fn(&str) -> bool| -> u64 { w.iter().filter(|(k, _)| f(&k.to_lowercase())).filter_map(|(_, v)| v.as_u64()).sum() };
-        if j.hands == "cs" {
-            let elite = part(&|k| k == "dual berettas");
-            if all > 0 && elite as f64 > all as f64 * 0.4 {
-                let _ = app.emit("bodycam-warning", format!("Dual Berettas у игрока {}% момента: двух пистолетов в руках пока нет, будет один Deagle", elite * 100 / all));
-            }
-        } else {
-            let ak = part(&|k| k == "ak-47" || k == "?");
-            if all > 0 && (ak as f64) < all as f64 * 0.6 {
-                let _ = app.emit("bodycam-warning", format!("игрок держит AK-47 только {}% момента: у MetaHuman в руках всегда AK - выбери руки CS2, там есть все пушки", ak * 100 / all));
-            }
+        let elite = part(&|k| k == "dual berettas");
+        if all > 0 && elite as f64 > all as f64 * 0.4 {
+            let _ = app.emit("bodycam-warning", format!("Dual Berettas у игрока {}% момента: двух пистолетов в руках пока нет, будет один Deagle", elite * 100 / all));
         }
     }
 
@@ -426,16 +414,7 @@ fn render(app: &AppHandle, j: Job) -> Result<String, String> {
         ("CF_OUT", frames_dir.display().to_string().replace('\\', "/")),
         ("CF_BC_SHAKE", format!("{:.2}", j.shake.clamp(0.0, 2.0))),
         ("CF_TRACER", if j.tracers { "1" } else { "0" }.into()),
-        // палец на спуске и сжатие руки на очередях — всегда
-        ("CF_BC_TRIG", "0.3".into()),
     ] { set(&mut env, k, v); }
-    if j.hands == "cs" {
-        set(&mut env, "CF_BC_BODY", "0".into());
-        set(&mut env, "CF_VM", "1".into());
-        // руки CS рассчитаны на взгляд из глаз: камера на шлеме, а не на груди
-        set(&mut env, "CF_BC_DROP", "6".into());
-        set(&mut env, "CF_BC_TILT", "1".into());
-    }
     if j.quality == "draft" {
         set(&mut env, "CF_RES", "1920x1080".into());
         set(&mut env, "CF_SPATIAL", "2".into());

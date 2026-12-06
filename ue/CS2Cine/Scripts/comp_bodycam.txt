@@ -1,0 +1,3 @@
+[0]scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int,format=yuv420p,
+drawtext=fontfile='C\:/Windows/Fonts/consolab.ttf':fontsize=h/30:fontcolor=white:borderw=2:bordercolor=black@0.85:x=w-tw-w/40:y=h/28:text='%{pts\:gmtime\:1796308327\:%Y-%m-%d T%H\\\:%M\\\:%SZ}',
+drawtext=fontfile='C\:/Windows/Fonts/consolab.ttf':fontsize=h/30:fontcolor=white:borderw=2:bordercolor=black@0.85:x=w-tw-w/40:y=h/28+h/26:text='BWC-X1 X60A1F3B'[v]

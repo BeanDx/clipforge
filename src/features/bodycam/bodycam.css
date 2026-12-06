@@ -131,33 +131,6 @@
 .bc-field--row { grid-template-columns: auto 1fr; align-items: center; gap: 16px; }
 .bc-field__label { display: inline-flex; align-items: center; gap: 4px; font-size: .9rem; color: #fff; }
 
-/* выбор рук: карточки со скриншотом */
-.bc-hands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.bc-hand {
-  position: relative; overflow: hidden; aspect-ratio: 16 / 7; padding: 0; cursor: pointer; text-align: left;
-  border: 1px solid var(--line-hi); background: #05070a; border-radius: var(--r, 0);
-  transition: border-color var(--t), transform var(--t) var(--ease), box-shadow var(--t);
-}
-.bc-hand__img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 70%;
-  filter: saturate(.75) brightness(.7); transform: scale(1.02); transition: filter .25s, transform .4s var(--ease); }
-.bc-hand__shade { position: absolute; inset: 0; background: linear-gradient(0deg, rgba(5,7,10,.92) 0%, rgba(5,7,10,.35) 45%, rgba(5,7,10,0) 70%); }
-.bc-hand__txt { position: absolute; left: 14px; right: 14px; bottom: 11px; display: grid; gap: 3px; }
-.bc-hand__txt b { font-size: 1rem; color: #fff; letter-spacing: .02em; }
-.bc-hand__txt span { font-size: .64rem; color: rgba(255,255,255,.7); }
-.bc-hand__check {
-  position: absolute; top: 10px; right: 10px; width: 20px; height: 20px; border-radius: 50%;
-  border: 2px solid rgba(255,255,255,.45); background: rgba(5,7,10,.35); transition: background-color var(--t), border-color var(--t);
-}
-.bc-hand:hover { border-color: rgba(255,255,255,.3); transform: translateY(-1px); }
-.bc-hand:hover .bc-hand__img { filter: saturate(.9) brightness(.85); transform: scale(1.05); }
-.bc-hand.is-on { border-color: var(--yellow); box-shadow: 0 0 0 1px var(--yellow), 0 10px 30px -12px rgba(var(--y-rgb), .6); }
-.bc-hand.is-on .bc-hand__img { filter: none; }
-.bc-hand.is-on .bc-hand__check {
-  border-color: var(--yellow); background: var(--yellow)
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2307090d' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 13px no-repeat;
-}
-@media (max-width: 700px) { .bc-hands { grid-template-columns: 1fr; } }
-
 /* качество: сегментный переключатель */
 .bc-seg { display: inline-flex; justify-self: start; padding: 3px; gap: 3px; border: 1px solid var(--line-hi); background: rgba(255,255,255,.02); border-radius: var(--r, 0); }
 .bc-seg button {
@@ -168,10 +141,6 @@
 .bc-seg button span { font-size: .6rem; opacity: .8; }
 .bc-seg button:hover { color: #fff; }
 .bc-seg button.is-on { background: rgba(var(--y-rgb), .14); color: #fff; box-shadow: inset 0 0 0 1px rgba(var(--y-rgb), .5); }
-
-/* превью в «?» у рук: два скрина рядом */
-.bc-pv { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
-.bc-pv img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
 
 .bc-weak {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -4px 0 14px; padding: 8px 12px;
