@@ -22,6 +22,21 @@
 
 Искать в демке тот самый 4K, а потом резать его руками, долго и муторно. В clipforge ты открываешь демку, отмечаешь моменты, жмешь рендер и F10, когда CS2 загрузит демку. Когда все запишется, клипы будут лежать в папке уже со slow-mo, вспышками и музыкой.
 
+## Что получается на выходе
+
+Оба ролика ниже сделаны clipforge целиком: без видеоредактора и ручной нарезки, одной кнопкой рендера.
+
+<table>
+  <tr>
+    <td width="50%"><a href="site/media/ace-5k.mp4"><img src="docs/showcase/ace-5k.webp" alt="5K из демки: slow-mo, вспышки на киллах, вид жертвы"></a></td>
+    <td width="50%"><a href="site/media/bodycam.mp4"><img src="docs/showcase/bodycam.webp" alt="Раунд из демки как бодикам, рендер в Unreal Engine 5"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>5K на Dust2</b>, записано CS2 через HLAE: slow-mo, вспышки на киллах, вид жертвы. <a href="site/media/ace-5k.mp4">MP4 со звуком</a></sub></td>
+    <td align="center"><sub><b>Бодикам</b>, раунд из демки, перерисованный в Unreal Engine 5. <a href="site/media/bodycam.mp4">MP4 со звуком</a></sub></td>
+  </tr>
+</table>
+
 ## Что умеет
 
 ### Сам находит моменты

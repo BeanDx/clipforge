@@ -368,6 +368,18 @@ function numberSections() {
   btn.addEventListener("click", () => { v.muted = false; v.currentTime = 0; v.play().catch(() => {}); });
 }
 
+// ---------- готовые ролики: сами играют без звука, пока на экране ----------
+$$("#show video").forEach((v) => {
+  v.addEventListener("error", () => { v.closest(".show__item").hidden = true; }, { once: true });
+  let auto = false;
+  new IntersectionObserver(([e]) => {
+    if (e.isIntersecting) { if (!v.dataset.paused) v.play().catch(() => {}); }
+    else if (!v.paused) { auto = true; v.pause(); }
+  }, { threshold: 0.5 }).observe(v);
+  v.addEventListener("pause", () => { if (!auto) v.dataset.paused = "1"; auto = false; });
+  v.addEventListener("play", () => { delete v.dataset.paused; });
+});
+
 // ---------- шторка «до / после» ----------
 (async () => {
   if (!(await AVAIL).beforeAfter) return;

@@ -49,6 +49,8 @@ export function buildEn(html) {
   need('href="style.css"', 'href="../style.css"');
   need('src="main.js"', 'src="../main.js"');
   need('src="demo.mp4" poster="media/demo.jpg"', 'src="../demo.mp4" poster="../media/demo.jpg"');
+  need('src="media/ace-5k.mp4" poster="media/ace-5k.jpg"', 'src="../media/ace-5k.mp4" poster="../media/ace-5k.jpg"');
+  need('src="media/bodycam.mp4" poster="media/bodycam.jpg"', 'src="../media/bodycam.mp4" poster="../media/bodycam.jpg"');
   need('href="en/" hreflang="en" aria-label="English version"', 'href="../" hreflang="ru" aria-label="Русская версия"');
   // заглушка до ответа GitHub и русские комментарии разметки
   html = html.replaceAll(">последний релиз<", `>${UI.en.latest}<`).replace(/\n?[ \t]*<!--[\s\S]*?-->/g, "");

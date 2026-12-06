@@ -146,6 +146,25 @@
       </div>
     </section>
 
+    <!-- что получается одной кнопкой: готовые ролики из программы (site/media/) -->
+    <section class="sec show" id="show">
+      <header class="sec__head reveal">
+        <span class="sec__num mono">01</span>
+        <h2 data-i18n="sh.title">Что получается одной кнопкой</h2>
+        <p data-i18n="sh.sub">Без видеоредактора и ручной нарезки: открыл демку, нажал рендер, забрал готовый ролик.</p>
+      </header>
+      <div class="show__grid">
+        <figure class="show__item reveal">
+          <div class="film__frame"><video src="media/ace-5k.mp4" poster="media/ace-5k.jpg" muted loop playsinline controls preload="none"></video></div>
+          <figcaption><b class="mono">5K · DUST2</b> <span data-i18n="sh.ace">CS2 через HLAE: slow-mo, вспышки на киллах, вид жертвы.</span></figcaption>
+        </figure>
+        <figure class="show__item reveal">
+          <div class="film__frame"><video src="media/bodycam.mp4" poster="media/bodycam.jpg" muted loop playsinline controls preload="none"></video></div>
+          <figcaption><b class="mono">BODYCAM · UE5</b> <span data-i18n="sh.bc">Раунд из демки, перерисованный в Unreal Engine 5.</span></figcaption>
+        </figure>
+      </div>
+    </section>
+
     <!-- шторка «до / после»: появляется, если есть media/before.mp4 и media/after.mp4 (site/make-media.mjs) -->
     <section class="sec reel" id="reel" hidden>
       <header class="sec__head reveal">

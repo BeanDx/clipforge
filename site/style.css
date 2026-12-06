@@ -543,6 +543,14 @@ input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border-radius
   .film__sound { top: 14px; right: 14px; padding: 7px 11px 7px 9px; font-size: .8rem; }
 }
 
+/* ---------- готовые ролики ---------- */
+.show__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.show__item { margin: 0; }
+.show__item .film__frame { padding: 8px; box-shadow: 0 40px 100px -40px rgba(124,108,255,.5), 0 0 0 1px rgba(var(--a-rgb), .12); }
+.show__item figcaption { margin-top: 14px; color: var(--dim); font-size: .92rem; line-height: 1.5; }
+.show__item figcaption b { color: #fff; margin-right: 6px; font-size: .78rem; letter-spacing: .06em; }
+@media (max-width: 860px) { .show__grid { grid-template-columns: 1fr; } }
+
 /* ---------- эффекты ---------- */
 /* полоса прокрутки сверху */
 .progress { position: fixed; inset: 0 0 auto; height: 2px; z-index: 70; pointer-events: none; }

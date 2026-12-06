@@ -22,6 +22,21 @@ you look at them in 3D if you want, and CS2 records them through HLAE.
 
 Scrubbing through a demo for that one 4K and then cutting it by hand takes forever. With clipforge you open the demo, tick the moments, hit render and press F10 once CS2 has loaded it. When it's done the clips are in a folder with slow-mo, kill flashes and music already on them.
 
+## What comes out
+
+Both clips below are straight out of clipforge: no video editor, no manual cutting, one render button.
+
+<table>
+  <tr>
+    <td width="50%"><a href="site/media/ace-5k.mp4"><img src="docs/showcase/ace-5k.webp" alt="A 5K from a demo: slow-mo, kill flashes, victim POV"></a></td>
+    <td width="50%"><a href="site/media/bodycam.mp4"><img src="docs/showcase/bodycam.webp" alt="A round from a demo as bodycam footage, rendered in Unreal Engine 5"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>5K on Dust2</b>, recorded by CS2 through HLAE: slow-mo, kill flashes, victim POV. <a href="site/media/ace-5k.mp4">MP4 with sound</a></sub></td>
+    <td align="center"><sub><b>Bodycam</b>, a round from a demo re-rendered in Unreal Engine 5. <a href="site/media/bodycam.mp4">MP4 with sound</a></sub></td>
+  </tr>
+</table>
+
 ## What it can do
 
 ### Finds the moments for you

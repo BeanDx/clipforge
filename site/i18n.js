@@ -42,6 +42,8 @@ export const EN = {
   "q7": "Is it an Allstar or Medal alternative?", "a7": "Same goal: CS2 highlights without manual editing. The difference is that clipforge works from the demo on your own PC: no server queue and no subscription, any resolution and FPS. Plus things you usually don't get: music with 3D lyrics, skin changes and a victim POV replay.",
   "foot": "MIT · not affiliated with Valve. Counter-Strike is a trademark of Valve Corporation.",
   "rl.title": "This is the result", "rl.sub": "Not edited in a video editor. A demo, the Night Edit preset and one button.",
+  "sh.title": "What one button gets you", "sh.sub": "No video editor, no manual cutting: open a demo, hit render, grab the finished clip.",
+  "sh.ace": "CS2 through HLAE: slow-mo, kill flashes, victim POV.", "sh.bc": "A round from a demo, re-rendered in Unreal Engine 5.",
   "fm.title": "See it in action", "fm.sub": "Recorded in the app itself: a FACEIT match, the player card, the whole match on the map, 3D preview, render and the finished highlights. Boring parts are sped up.", "fm.sound": "turn sound on",
   "cc.title": "How long does a render take", "cc.sub": "Pick your graphics card and clip settings to see the rough render time and how much space the video takes.",
   "cc.gpu": "graphics card", "cc.len": "highlights length", "cc.res": "resolution", "cc.fps": "frames per second", "cc.fx": "effects", "cc.blur": "motion blur",
