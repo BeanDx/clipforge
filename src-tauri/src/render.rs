@@ -157,7 +157,8 @@ pub struct Job {
     // «Картошка»: графика без освещения и с упрощёнными моделями (POTATO_CMDS), как в мем-эдитах из ТТ
     #[serde(default)]
     potato: bool,
-    // "full" — HUD как в демке, "killfeed" — только килфид, "match" — свой HUD игрока (кадры hud_N от фронтенда)
+    // "full" — HUD как в демке, "killfeed" — только килфид, "match" — свой HUD игрока (кадры hud_N от фронтенда),
+    // "game" — настоящий интерфейс игрока CS2 (mirv_pov из нашего хука HLAE, pov.rs)
     #[serde(default)]
     hud: String,
     // Нажатые клавиши и скорость поверх видео — те же кадры hud_N, с любым режимом HUD
@@ -951,6 +952,8 @@ fn build_cfg(j: &Job, rec_fps: u32, work: &Path, cfg_dir: &Path) -> (String, Str
     let mut per_demo = format!("spec_show_xray {}\n", j.xray as u8);
     // для своего HUD игровой тоже прячем — остаётся килфид, остальное рисуется поверх видео
     per_demo += &format!("cl_draw_only_deathnotices {}\n", (j.hud == "killfeed" || j.hud == "match") as u8);
+    // «Как в игре»: интерфейс того, за кем смотрим, как у него в матче (один раз — хуки переживают playdemo)
+    if j.hud == "game" { per_demo += "mirv_pov true\n"; }
     // demoui — переключатель: панель открыта при старте демки, одна команда её закрывает.
     if j.hide_demo_ui { per_demo += "demoui\n"; }
     c += &per_demo;
@@ -1561,6 +1564,8 @@ pub fn start_render(app: AppHandle, mut job: Job) -> Result<(), String> {
     let mut dll = hlae_dir.join("x64").join("AfxHookSource2.dll");
     if !dll.exists() { dll = hlae_dir.join("AfxHookSource2.dll"); }
     if !dll.exists() { return Err(format!("не найден AfxHookSource2.dll рядом с HLAE: {}", hlae_dir.display())); }
+    // «Как в игре»: тот же хук, но собранный с mirv_pov — из копии HLAE рядом (pov.rs)
+    if job.hud == "game" && !reuse { dll = crate::pov::prepare(&hlae_dir)?; }
     // Cinematic RTX: ReShade подгружается вторым DLL после хука HLAE, только на этот запуск игры
     let reshade_dll = if job.reshade && !reuse { Some(crate::reshade::prepare(job.ultra)?) } else { None };
     if job.ultra && !reuse {

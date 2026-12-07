@@ -1,0 +1,105 @@
+diff --git a/AfxHookSource2/MirvCommands.cpp b/AfxHookSource2/MirvCommands.cpp
+index 72597ba..80cf385 100644
+--- a/AfxHookSource2/MirvCommands.cpp
++++ b/AfxHookSource2/MirvCommands.cpp
+@@ -195,6 +195,14 @@ static void MirvPov_LoadVoiceScript()
+ 	AfxHookSourceRs_Engine_Load(path.string().c_str());
+ }
+ 
++extern int g_MirvPovParts;
++
++CON_COMMAND(mirv_pov_parts, "Debug: bit mask of mirv_pov parts to enable (default 1023).")
++{
++	if(2 == args->ArgC()) g_MirvPovParts = atoi(args->ArgV(1));
++	advancedfx::Message("mirv_pov_parts %i\n", g_MirvPovParts);
++}
++
+ CON_COMMAND(mirv_pov, "POV HUD with radar showing teammates. Offline demo playback only.")
+ {
+ 	int argc = args->ArgC();
+@@ -202,9 +210,9 @@ CON_COMMAND(mirv_pov, "POV HUD with radar showing teammates. Offline demo playba
+ 		const char * arg1 = args->ArgV(1);
+ 		if(0 == _stricmp(arg1, "true") || 0 == _stricmp(arg1, "1") || 0 == _stricmp(arg1, "on")) {
+ 			HMODULE hClient = GetModuleHandleW(L"client.dll");
+-			MirvPov_LoadVoiceScript();
+-			MirvPov_ApplyCvarSettings();
+-			MirvPovTeamID_ApplyPatches(hClient);
++			if(g_MirvPovParts & 512) MirvPov_LoadVoiceScript();
++			if(g_MirvPovParts & 256) MirvPov_ApplyCvarSettings();
++			if(g_MirvPovParts & 128) MirvPovTeamID_ApplyPatches(hClient);
+ 			MirvPov_Enable(hClient);
+ 			advancedfx::Message("mirv_pov enabled. Use mp_forcecamera 0 for cross-team switching.\n");
+ 			return;
+diff --git a/AfxHookSource2/MirvPovCore.cpp b/AfxHookSource2/MirvPovCore.cpp
+index 27be2ba..e4eee8b 100644
+--- a/AfxHookSource2/MirvPovCore.cpp
++++ b/AfxHookSource2/MirvPovCore.cpp
+@@ -179,22 +179,25 @@ void MirvPov_OnPanoramaLayoutFileLoaded(const char * filePath)
+     MirvPovHud_OnPanoramaLayoutFileLoaded(filePath);
+ }
+ 
++// 1024|2048|4096|8192: the TeamHealth hooks (part 4), split for testing
++int g_MirvPovParts = 0x3ff | 1024 | 2048 | 4096 | 8192;
++
+ void MirvPov_Enable(HMODULE clientDll)
+ {
+     if(g_MirvPovEnabled) return;
+ 
+     g_MirvPovAutoSync = true;
+     MirvPovScoreboard_Reset();
+-    MirvPovSoundCircle_Initialize(clientDll);
+-    MirvPovHud_ApplyPatches(clientDll);
+-    MirvPovTeamHealth_Initialize(clientDll);
+-    MirvPov_ApplyRadarPatches(clientDll);
+-    MirvPov_HookVoiceHud(clientDll);
+-    MirvPovScoreboard_Initialize(clientDll);
++    if(g_MirvPovParts & 1) MirvPovSoundCircle_Initialize(clientDll);
++    if(g_MirvPovParts & 2) MirvPovHud_ApplyPatches(clientDll);
++    if(g_MirvPovParts & 4) MirvPovTeamHealth_Initialize(clientDll);
++    if(g_MirvPovParts & 8) MirvPov_ApplyRadarPatches(clientDll);
++    if(g_MirvPovParts & 16) MirvPov_HookVoiceHud(clientDll);
++    if(g_MirvPovParts & 32) MirvPovScoreboard_Initialize(clientDll);
+     MirvPov_ResetVoiceHud();
+ 
+     g_MirvPovEnabled = true;
+-    MirvPovFeedback_Initialize(clientDll);
++    if(g_MirvPovParts & 64) MirvPovFeedback_Initialize(clientDll);
+     MirvPov_UpdateVoiceTeam();
+ }
+ 
+diff --git a/AfxHookSource2/MirvPovTeamHealth.cpp b/AfxHookSource2/MirvPovTeamHealth.cpp
+index 9ef6c82..074e6c2 100644
+--- a/AfxHookSource2/MirvPovTeamHealth.cpp
++++ b/AfxHookSource2/MirvPovTeamHealth.cpp
+@@ -100,7 +100,10 @@ bool __fastcall New_BuilderVisibilityFlag()
+         && IsListedReturnAddress(
+             _ReturnAddress(),
+             g_BuilderVisibilityReturnAddresses,
+-            _countof(g_BuilderVisibilityReturnAddresses))) {
++            // the 5th call only decides whether to run the "does the local player see this one" path;
++            // forcing it false runs that path in a demo and crashes CS2 1.42 (OnPreDataUpdate: missing ent),
++            // the first four alone already hide the enemy fields
++            _countof(g_BuilderVisibilityReturnAddresses) - 1)) {
+         return false;
+     }
+     return g_OrgBuilderVisibilityFlag();
+@@ -297,13 +300,14 @@ void MirvPovTeamHealth_Initialize(HMODULE clientDll)
+ 
+     DetourTransactionBegin();
+     DetourUpdateThread(GetCurrentThread());
+-    DetourAttach(
++    extern int g_MirvPovParts;
++    if(g_MirvPovParts & 1024) DetourAttach(
+         &(PVOID &)g_OrgGetLocalPlayerController,
+         New_GetLocalPlayerController);
+-    DetourAttach(&(PVOID &)g_OrgBuildPlayerData, New_BuildPlayerData);
+-    DetourAttach(&(PVOID &)g_OrgPresentPlayerData, New_PresentPlayerData);
+-    DetourAttach(&(PVOID &)g_OrgBuilderVisibilityFlag, New_BuilderVisibilityFlag);
+-    DetourAttach(&(PVOID &)g_OrgObserverVisibilityGate, New_ObserverVisibilityGate);
++    if(g_MirvPovParts & 2048) DetourAttach(&(PVOID &)g_OrgBuildPlayerData, New_BuildPlayerData);
++    if(g_MirvPovParts & 2048) DetourAttach(&(PVOID &)g_OrgPresentPlayerData, New_PresentPlayerData);
++    if(g_MirvPovParts & 4096) DetourAttach(&(PVOID &)g_OrgBuilderVisibilityFlag, New_BuilderVisibilityFlag);
++    if(g_MirvPovParts & 8192) DetourAttach(&(PVOID &)g_OrgObserverVisibilityGate, New_ObserverVisibilityGate);
+     if(NO_ERROR != DetourTransactionCommit()) {
+         g_OrgGetLocalPlayerController = nullptr;
+         g_GetPlayerControllerFromSlot = nullptr;

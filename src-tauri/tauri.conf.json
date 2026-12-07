@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "clipforge",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "identifier": "com.clipforge.app",
   "build": {
     "frontendDist": "../dist",
@@ -40,6 +40,7 @@
     "resources": {
       "parser/": "parser/",
       "sky/": "sky/",
+      "pov/": "pov/",
       "../ue/CS2Cine/": "ue/CS2Cine/"
     },
     "icon": [

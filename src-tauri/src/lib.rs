@@ -19,6 +19,7 @@ mod hlae;
 mod montage;
 mod music;
 mod overlay;
+mod pov;
 mod preflight;
 mod profile;
 mod render;
@@ -185,6 +186,7 @@ pub fn run() {
       if let Ok(dir) = tauri::Manager::path(app).resource_dir() {
         render::set_parser_dir(dir.join("parser"));
         sky::set_sky_dir(dir.join("sky"));
+        pov::set_pov_dir(dir.join("pov"));
       }
       // живые данные из игры: история матчей, закладки хайлайтов, итог сессии (gsi.rs)
       gsi::start(app.handle().clone());

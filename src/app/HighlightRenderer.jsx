@@ -39,6 +39,7 @@ import { useChickenPrefs, setChickenPrefs } from "../features/chicken/prefs";
 import shotHudMatch from "../assets/previews/hud-match.webp";
 import shotHudDemo from "../assets/previews/hud-demo.webp";
 import shotHudKeys from "../assets/previews/hud-keys.webp";
+import shotHudGame from "../assets/previews/hud-game.webp";
 import shotPotato from "../assets/previews/gfx-potato.webp";
 import "./highlight-renderer.css";
 import "./theme-lumen.css";
@@ -128,7 +129,8 @@ const KillfeedRow = () => (
   <span className="pv-kf"><b>you</b><i>AK-47</i><b className="pv-kf__t">enemy</b></span>
 );
 
-// Режимы интерфейса игры в записи. "match" — свой HUD игрока поверх видео (см. hud.js).
+// Режимы интерфейса игры в записи. "game" — настоящий HUD игрока CS2 (mirv_pov, pov.rs),
+// "match" — свой HUD ClipForge поверх видео (см. hud.js).
 const HUD_MODES = [
   { id: "full", label: "Как в демке",
     help: "Интерфейс наблюдателя остается как есть: панель игрока внизу, деньги, оружие, килфид.",
@@ -136,7 +138,10 @@ const HUD_MODES = [
   { id: "killfeed", label: "Только килфид",
     help: "Прячет весь интерфейс, кроме килфида в правом верхнем углу. Чистый кадр для монтажа.",
     preview: <Shot src={shotHudMatch} ratio={CLEAN} crop><KillfeedRow /></Shot> },
-  { id: "match", label: "HUD из матча",
+  { id: "game", label: "Как в игре",
+    help: "Настоящий интерфейс CS2 глазами игрока, как у него в матче: здоровье, броня, патроны, деньги, круглый радар с цветами команды, табло сверху без здоровья и денег соперников. Интерфейса наблюдателя нет. Делает наш хук HLAE с командой mirv_pov, твоя HLAE не меняется.",
+    preview: <Shot src={shotHudGame} ratio="874 / 442" /> },
+  { id: "match", label: "HUD от ClipForge",
     help: "Интерфейс как у игрока в матче: деньги, здоровье, броня, патроны и оружие, сверху табло со счетом, временем раунда и живыми игроками. Значения берутся из демки и меняются по ходу клипа, килфид остается игровым. На повторах глазами жертв HUD скрыт. Подстраивается под любой формат кадра.",
     preview: <HudZoom src={shotHudMatch} /> },
 ];
@@ -1349,7 +1354,7 @@ const voicePayload = useMemo(() => {
         });
         stopped();
       }
-      // HUD из матча и клавиши: после кинокамеры — облёт должен быть уже известен
+      // HUD от ClipForge и клавиши: после кинокамеры — облёт должен быть уже известен
       const panels = fxJob.hud === "match";
       if (panels || fxJob.keys) {
         // Кадры HUD готовим заранее: по одной папке hud_N на клип внутри временной папки рендера
@@ -1517,7 +1522,7 @@ const voicePayload = useMemo(() => {
   const skinCount = Object.keys(skinPlan.weapons || {}).length + (skinPlan.knife ? 1 : 0) + (skinPlan.gloves ? 1 : 0);
   const studioSummary = {
     video: `${res.label} · ${aspect} · ${fps} fps${blur ? ` · blur ${blurSamples}×${blurShort ? " 180°" : ""}` : ""}`,
-    effects: onList([[fx.potato, tr("картошка")], [fx.rtx && !fx.ultra, tr("кино-графика")], [fx.rtx && fx.ultra, tr("мега-качество")], [fx.slowmo, "slow-mo"], [fx.damage, tr("урон")], [fx.killFlash, tr("вспышка")], [fx.hsZoom, tr("зум на HS")], [fx.xray, "x-ray"], [fx.hud !== "full", fx.hud === "match" ? tr("HUD матча") : tr("килфид")], [fx.keys, tr("клавиши")]], tr("без эффектов")),
+    effects: onList([[fx.potato, tr("картошка")], [fx.rtx && !fx.ultra, tr("кино-графика")], [fx.rtx && fx.ultra, tr("мега-качество")], [fx.slowmo, "slow-mo"], [fx.damage, tr("урон")], [fx.killFlash, tr("вспышка")], [fx.hsZoom, tr("зум на HS")], [fx.xray, "x-ray"], [fx.hud !== "full", fx.hud === "match" ? tr("HUD ClipForge") : fx.hud === "game" ? tr("HUD как в игре") : tr("килфид")], [fx.keys, tr("клавиши")]], tr("без эффектов")),
     camera: onList([[fx.camVictim, tr("повтор")], [fx.camOrbit, tr("облет")]], tr("обычная")),
     sound: onList([[voice !== "none", tr("голоса: {0}", tr(VOICE_MODES.find(([k]) => k === voice)?.[1] ?? "").toLowerCase())], [music.enabled && music.path, tr("трек")], [music.enabled && music.path && music.beatFx, tr("в такт")]], tr("звук игры")),
     skins: skinCount ? tr("изменено: {0}", skinCount) : tr("как в демке"),
