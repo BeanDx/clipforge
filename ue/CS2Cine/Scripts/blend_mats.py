@@ -1,16 +1,21 @@
 # Двухслойные материалы CS2 в UE: мастер-материал M_CS2Blend (первый слой + второй слой с оттенком, вес смешивания —
 # цвет вершин R (1 = первый слой), неровный край по маске g_tBlendModulation с мягкостью g_flBlendSoftness) и
-# перепривязка 71 материала карты на него. Текстуры второго слоя и маски импортируются в /Game/Dust2/Layers.
+# перепривязка двухслойных материалов карты на него. Текстуры второго слоя и маски импортируются в /Game/<уровень>/Layers.
+# Мастер общий для всех карт: создаётся один раз (пересоздание отвязало бы материалы уже собранных карт).
 import unreal, json, os
 
-MAP_DIR = os.environ.get("CF_MAPSRC") or os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "maps", "de_dust2")
+MAP = os.environ.get("CF_MAP", "de_dust2")
+LVL = os.environ.get("CF_MAPLEVEL", "Dust2")
+MAP_DIR = os.environ.get("CF_MAPSRC") or os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "maps", MAP)
 MASTER = "/Game/Materials/M_CS2Blend"
-LAYERS = "/Game/Dust2/Layers"
+LAYERS = f"/Game/{LVL}/Layers"
 lib = unreal.EditorAssetLibrary
 mel = unreal.MaterialEditingLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 
 def build_master(defaults):
+    if lib.does_asset_exist(MASTER) and os.environ.get("CF_BLEND_REBUILD", "0") in ("0", ""):
+        return unreal.load_asset(MASTER)
     if lib.does_asset_exist(MASTER): lib.delete_asset(MASTER)
     m = tools.create_asset("M_CS2Blend", "/Game/Materials", unreal.Material, unreal.MaterialFactoryNew())
     def node(cls, x, y): return mel.create_material_expression(m, cls, x, y)
@@ -64,16 +69,21 @@ def import_tex(path, srgb):
 
 blend = json.load(open(os.path.join(MAP_DIR, "blend_materials.json")))
 reg = unreal.AssetRegistryHelpers.get_asset_registry()
-mis = {str(a.asset_name): str(a.package_name) for a in reg.get_assets_by_path("/Game/Dust2", recursive=True) if str(a.asset_class_path.asset_name) == "MaterialInstanceConstant"}
-# текстуры по умолчанию для мастер-материала — настоящие текстуры карты нужного типа
-first = unreal.load_asset(mis[blend[0]["name"]])
-defaults = {p.parameter_info.name: p.parameter_value for p in first.get_editor_property("texture_parameter_values")}
-defaults = {str(k): v for k, v in defaults.items()}
-defaults["NormalTexture"] = unreal.load_asset("/Engine/EngineMaterials/DefaultNormal")
-defaults["Layer2Texture"] = import_tex(blend[0]["layer2"], True)
-defaults["BlendModTexture"] = import_tex(blend[0]["blendmod"], False)
-unreal.log("CF defaults " + ", ".join(f"{k}={v.get_name() if v else None}" for k, v in defaults.items()))
-master = build_master(defaults)
+mis = {str(a.asset_name): str(a.package_name) for a in reg.get_assets_by_path("/Game/" + LVL, recursive=True) if str(a.asset_class_path.asset_name) == "MaterialInstanceConstant"}
+def master_defaults():
+    # текстуры по умолчанию для мастер-материала — настоящие текстуры карты нужного типа
+    first = unreal.load_asset(mis[blend[0]["name"]])
+    defaults = {p.parameter_info.name: p.parameter_value for p in first.get_editor_property("texture_parameter_values")}
+    defaults = {str(k): v for k, v in defaults.items()}
+    defaults["NormalTexture"] = unreal.load_asset("/Engine/EngineMaterials/DefaultNormal")
+    defaults["Layer2Texture"] = import_tex(blend[0]["layer2"], True)
+    defaults["BlendModTexture"] = import_tex(blend[0]["blendmod"], False)
+    unreal.log("CF defaults " + ", ".join(f"{k}={v.get_name() if v else None}" for k, v in defaults.items()))
+    return defaults
+
+# без двухслойных материалов на карте мастер не нужен (цикл ниже пустой)
+rebuild = not lib.does_asset_exist(MASTER) or os.environ.get("CF_BLEND_REBUILD", "0") not in ("0", "")
+master = build_master(master_defaults() if rebuild else {}) if blend else None
 done = missing = 0
 for b in blend:
     # Interchange называет материалы как в glTF; одинаковые имена получают суффиксы — берём все варианты

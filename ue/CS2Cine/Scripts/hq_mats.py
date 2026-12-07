@@ -1,11 +1,16 @@
-# Тест CC0-материалов (Poly Haven) на копии карты Dust2_HQ. Оригинальные материалы и карта не меняются:
-# мастер M_CS2Blend копируется в /Game/Dust2HQ/M_CS2Blend_HQ и получает детальный слой (цвет, normal, ARM),
-# инстансы земли и стен копируются в /Game/Dust2HQ/MI и ставятся override'ом только на компоненты в Dust2_HQ.
+# CC0-материалы (Poly Haven) на копии карты <уровень>_HQ (Dust2_HQ, Mirage_HQ). Оригинальные материалы и карта не меняются:
+# мастер M_CS2Blend копируется в /Game/<уровень>HQ/M_CS2Blend_HQ и получает детальный слой (цвет, normal, ARM),
+# инстансы земли и стен копируются в /Game/<уровень>HQ/MI и ставятся override'ом только на компоненты в копии.
+# CF_MAP — карта CS2 (de_dust2), по ней ищутся исходные инстансы /Game/<уровень>/<карта>_ue/Materials.
 # py "<проект>/Scripts/hq_mats.py" [strength] [colormix]
 import unreal, os, re, sys
 
 TEX_SRC = os.environ.get("CF_CC0_TEX") or unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()).rstrip("/") + "/Saved/cc0_tex"
-ROOT = "/Game/Dust2HQ"
+world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+assert world.get_name().endswith("_HQ"), "открыта не копия карты: " + world.get_name()
+BASE = world.get_name()[:-3]
+MAP = os.environ.get("CF_MAP", "de_dust2")
+ROOT = f"/Game/{BASE}HQ"
 MASTER_SRC, MASTER = "/Game/Materials/M_CS2Blend", ROOT + "/M_CS2Blend_HQ6"
 STRENGTH = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
 COLORMIX = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
@@ -20,8 +25,6 @@ WALL = re.compile(r"plaster")
 lib = unreal.EditorAssetLibrary
 mel = unreal.MaterialEditingLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
-world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-assert world.get_name() == "Dust2_HQ", "открыта не копия карты: " + world.get_name()
 
 def import_tex(fname, kind):
     name = "T_" + os.path.splitext(fname)[0]
@@ -172,7 +175,7 @@ for a in eas.get_all_level_actors():
             m = c.get_material(i)
             if not m: continue
             if m.get_path_name().startswith(ROOT + "/MI/"):  # повторный запуск: берём исходный инстанс карты
-                m = unreal.load_asset("/Game/Dust2/de_dust2_ue/Materials/" + m.get_name()[:-3])
+                m = unreal.load_asset(f"/Game/{BASE}/{MAP}_ue/Materials/" + m.get_name()[:-3])
             new = hq_mi(m)
             if new:
                 c.set_material(i, new); slots += 1

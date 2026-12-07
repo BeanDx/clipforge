@@ -18,12 +18,13 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 // пересоберётся только он. Новую большую вещь лучше сделать отдельным этапом — его докачают, не трогая остальное.
 // "copy" — наши файлы проекта (скрипты, материалы): они обновляются сами с каждой версией программы (sync_files).
 // "rain" — стиль «Кино / после дождя» (копия карты Dust2_HQ + CC0-текстуры Poly Haven), рендер берёт его по умолчанию.
+// "mirage" — вторая карта целиком (уровень + копия «после дождя»): отдельный этап, чтобы при обновлении докачалась только она.
 // "shaders" — пробный рендер пары кадров: прогревает шейдеры и проверяет, что всё собранное работает вместе.
-const STAGES: &[(&str, u32)] = &[("copy", 1), ("blender", 1), ("map", 1), ("hands", 1), ("nades", 1), ("agents", 1), ("rain", 1), ("shaders", 1)];
+const STAGES: &[(&str, u32)] = &[("copy", 1), ("blender", 1), ("map", 1), ("hands", 1), ("nades", 1), ("agents", 1), ("rain", 1), ("mirage", 1), ("shaders", 1)];
 const STATE_FILE: &str = "clipforge_install.json";
 const PROJECT: &str = "CS2Cine";
 // примерно столько занимает собранный проект с исходниками моделей
-const NEED_GB: f64 = 25.0;
+const NEED_GB: f64 = 28.0;
 
 fn project_dir(dir: &str) -> PathBuf {
     PathBuf::from(dir.trim()).join(PROJECT)
@@ -215,7 +216,8 @@ fn install<R: tauri::Runtime>(app: &AppHandle<R>, j: InstallJob) -> Result<Strin
             };
             match stage {
                 "blender" => crate::bodycam_stages::blender(&c)?,
-                "map" => crate::bodycam_stages::map(&c)?,
+                "map" => crate::bodycam_stages::map(&c, "de_dust2", "Dust2")?,
+                "mirage" => crate::bodycam_stages::extra_map(&c, "de_mirage", "Mirage")?,
                 "hands" => crate::bodycam_stages::viewmodels(&c, false)?,
                 "nades" => crate::bodycam_stages::viewmodels(&c, true)?,
                 "agents" => crate::bodycam_stages::agents(&c)?,

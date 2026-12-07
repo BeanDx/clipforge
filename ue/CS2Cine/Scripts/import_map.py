@@ -1,12 +1,15 @@
-# Импорт карты CS2 (glTF из Source 2 Viewer, уже без служебных мешей) в новый уровень /Game/Maps/Dust2.
+# Импорт карты CS2 (glTF из Source 2 Viewer, уже без служебных мешей) в новый уровень /Game/Maps/<уровень>.
 # Запуск: UnrealEditor-Cmd.exe CS2Cine.uproject -ExecutePythonScript="Scripts/import_map.py" -unattended
 import unreal, time, os
 
-# CF_MAPSRC — папка выгрузки карты (установка: <проект>/Saved/map_src/de_dust2)
-MAP_DIR = os.environ.get("CF_MAPSRC") or os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "maps", "de_dust2")
-GLTF = os.path.join(MAP_DIR, os.environ.get("CF_GLTF", "de_dust2_ue.gltf"))
-LEVEL = "/Game/Maps/Dust2"
-DEST = "/Game/Dust2"
+# CF_MAP — карта CS2 (de_dust2, de_mirage), CF_MAPLEVEL — имя уровня в UE (Dust2, Mirage)
+# CF_MAPSRC — папка выгрузки карты (установка: <проект>/Saved/map_src/<карта>)
+MAP = os.environ.get("CF_MAP", "de_dust2")
+LVL = os.environ.get("CF_MAPLEVEL", "Dust2")
+MAP_DIR = os.environ.get("CF_MAPSRC") or os.path.join(os.environ["LOCALAPPDATA"], "clipforge", "maps", MAP)
+GLTF = os.path.join(MAP_DIR, os.environ.get("CF_GLTF", MAP + "_ue.gltf"))
+LEVEL = "/Game/Maps/" + LVL
+DEST = "/Game/" + LVL
 
 t0 = time.time()
 les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)

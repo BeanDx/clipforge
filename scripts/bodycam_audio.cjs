@@ -1,4 +1,4 @@
-// Звуковая дорожка «Бодикам»: выстрелы игрока и соперников по тикам демки, звуки — WAV из файлов CS2.
+// Звуковая дорожка «Бодикам»: выстрелы, гранаты, бомба и шаги игрока и соперников по тикам демки, звуки — WAV из файлов CS2.
 // argv: <dataDir> <soundsDir> <startTick> <endTick> <out.wav>
 // dataDir — вывод scripts/bodycam.cjs (cam.json, players.json, vm_events.json, nades.json, bomb.json);
 // soundsDir — папка, куда Source 2 Viewer выгрузил sounds/weapons/... (см. src-tauri/src/bodycam.rs).
@@ -49,6 +49,8 @@ const NADE = {
   molotov: { near: ["molotov/molotov_detonate_1", "molotov/molotov_detonate_2"], far: ["molotov/molotov_detonate_1_distant", "molotov/molotov_detonate_2_distant"], gain: 1, fire: true },
   incgrenade: { near: ["incgrenade/inc_grenade_detonate_1", "incgrenade/inc_grenade_detonate_2"], far: ["incgrenade/inc_grenade_detonate_1_distant", "incgrenade/inc_grenade_detonate_2_distant"], gain: 1, fire: true },
 };
+// у оружия с глушителем дальнего звука в CS2 нет — берём ближний и глушим его по расстоянию (иначе звучит как свой выстрел)
+const SILENCED = new Set(["USP-S", "M4A1-S"]);
 const FIRE = { loop: "molotov/fire_loop_1", out: "molotov/fire_loop_fadeout_01" };
 // свои броски: чека и замах (вид гранаты по weapon_xxx из weapon_fire)
 const THROW = { pin: "hegrenade/pinpull", throw: "hegrenade/grenade_throw", molotov: "molotov/grenade_throw" };
@@ -58,12 +60,27 @@ const C4 = {
   explode: ["c4/c4_explode1", "c4/c4_explode_close_01"], far: "c4/c4_explode1", defuse: "c4/c4_disarmfinish", disarm: "c4/c4_disarmstart",
 };
 const FAR_M = 30; // дальше — «дальний» вариант звука
+// шаги: поверхность под ногами не знаем — берём основную для карты; ключи с "player/" лежат в sounds/player/...
+const st = (base, k, from = 1) => Array.from({ length: k }, (_, i) => `player/footsteps/${base}_${String(i + from).padStart(2, "0")}`);
+const STEPS = {
+  sand: { step: st("sand", 12), land: st("land_sand", 6) },
+  tile: { step: st("tile", 14), land: st("land_tile", 5) },
+  concrete: { step: st("concrete_ct", 17), land: st("land_concrete", 1) },
+};
+const MAP_SURFACE = { de_dust2: "sand", de_mirage: "tile" };
+// шорох формы поверх своих шагов (suit_ct_10 в игре нет)
+const SUIT = { 2: st("suit_t", 12), 3: st("suit_ct", 9).concat(st("suit_ct", 1, 11)) };
+const STEP_EVERY = 80; // юнитов пути между шагами: на беге с AK (215 ю/с) ~0.37 с
+const STEP_SPEED = 140; // медленнее (шифт, присед) — тихо, как в игре
+const STEP_HEAR_M = 28; // соперников дальше не слышно
 // всё, что надо выгрузить из pak01 (Rust берёт список отсюда: node bodycam_audio.cjs --list)
 const ALL = [...new Set([
   ...Object.values(OWN).flat(), ...Object.values(DISTANT),
   ...Object.values(NADE).flatMap((x) => [...x.near, ...x.far]), ...Object.values(FIRE), ...Object.values(THROW),
   ...C4.keys, C4.plant, C4.beep, ...C4.explode, C4.defuse, C4.disarm,
+  ...Object.values(STEPS).flatMap((x) => [...x.step, ...x.land]), ...Object.values(SUIT).flat(),
 ])];
+const soundPath = (k) => (k.startsWith("player/") ? `sounds/${k}` : `sounds/weapons/${k}`);
 
 // WAV PCM 16 бит → [левый, правый] Float32Array на RATE (другую частоту грубо пересэмплируем)
 function readWav(file) {
@@ -88,7 +105,7 @@ function readWav(file) {
 }
 
 if (process.argv[2] === "--list") {
-  process.stdout.write(ALL.map((s) => `sounds/weapons/${s}.vsnd_c`).join(","));
+  process.stdout.write(ALL.map((s) => `${soundPath(s)}.vsnd_c`).join(","));
   process.exit(0);
 }
 
@@ -100,10 +117,21 @@ try {
   const cache = new Map();
   const snd = (key) => {
     if (!cache.has(key)) {
-      const f = path.join(soundsDir, "sounds", "weapons", key + ".wav");
+      const f = path.join(soundsDir, soundPath(key) + ".wav");
       cache.set(key, fs.existsSync(f) ? readWav(f) : null);
     }
     return cache.get(key);
+  };
+  // тот же звук через однополюсный фильтр нижних частот (срез fc, Гц; кэш по шагу 200 Гц)
+  const muffled = (key, fc) => {
+    const f = Math.round(fc / 200) * 200, id = `${key}@${f}`;
+    if (!cache.has(id)) {
+      const s = snd(key);
+      if (!s) { cache.set(id, null); return null; }
+      const a = 1 - Math.exp((-2 * Math.PI * f) / RATE);
+      cache.set(id, s.map((ch) => { const o = new Float32Array(ch.length); let y = 0; for (let i = 0; i < ch.length; i++) { y += a * (ch[i] - y); o[i] = y; } return o; }));
+    }
+    return cache.get(id);
   };
   const put = (s, t, gl, gr) => {
     if (!s) return;
@@ -139,9 +167,12 @@ try {
       // справа/слева относительно взгляда: yaw в демке растёт против часовой
       const rel = Math.atan2(dy, dx) - (c.yaw * Math.PI) / 180;
       const pan = -Math.sin(rel); // +1 — справа
-      const g = Math.min(0.75, Math.max(0.06, 6 / m));
+      const quiet = SILENCED.has(r.w);
+      const g = quiet ? Math.min(0.4, Math.max(0.03, 2.5 / m)) : Math.min(0.75, Math.max(0.06, 6 / m));
       const key = DISTANT[r.w] || "ak47/ak47_distant";
-      put(snd(key), (t - start) / TICK + m / 343, g * Math.min(1, 1 - pan * 0.6), g * Math.min(1, 1 + pan * 0.6));
+      // воздух гасит верха: на 6 м почти без изменений, на 20 м остаётся ~1.8 кГц
+      const s = quiet ? muffled(key, Math.min(6000, Math.max(1200, 36000 / m))) : snd(key);
+      put(s, (t - start) / TICK + m / 343, g * Math.min(1, 1 - pan * 0.6), g * Math.min(1, 1 + pan * 0.6));
       enemy++;
     }
   }
@@ -215,6 +246,54 @@ try {
     c4++;
   }
 
+  // шаги: по пройденному пути на земле, быстрее STEP_SPEED; приземление после прыжка или падения
+  const metaFile = path.join(dataDir, "meta.json");
+  const meta = fs.existsSync(metaFile) ? JSON.parse(fs.readFileSync(metaFile, "utf8")) : {};
+  const surf = STEPS[MAP_SURFACE[meta.map]] || STEPS.concrete;
+  let steps = 0, si = 0;
+  // rows: [{ t, x, y, z }] по тикам; z — высота ног (у камеры — глаз, разница не важна: смотрим только скорость)
+  const walk = (rows, onStep, onLand) => {
+    let dist = 0, air = 0, fall = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const a = rows[i - 1], b = rows[i];
+      const dt = (b.t - a.t) / TICK;
+      if (dt <= 0 || dt > 0.1) { dist = 0; air = 0; fall = 0; continue; }
+      const vz = (b.z - a.z) / dt, h = Math.hypot(b.x - a.x, b.y - a.y);
+      // в воздухе: заметная вертикальная скорость несколько тиков подряд (присед — 18 юнитов, его не считаем)
+      if (Math.abs(vz) > 60) { air++; if (vz < 0) fall += a.z - b.z; continue; }
+      if (air >= 6 && fall > 30) { onLand(b, Math.min(1.3, 0.5 + fall / 120)); dist = STEP_EVERY * 0.5; }
+      air = 0; fall = 0;
+      if (b.duck > 0.5 || h / dt < STEP_SPEED) { dist = Math.min(dist, STEP_EVERY * 0.7); continue; }
+      dist += h;
+      if (dist >= STEP_EVERY) { dist -= STEP_EVERY; onStep(b); }
+    }
+  };
+  const inSeg = (t) => t >= start - 8 && t <= end;
+  const suit = SUIT[meta.team] || SUIT[2];
+  walk(cam.map((c) => ({ t: c.tick, x: c.x, y: c.y, z: c.z, duck: 0 })), (b) => {
+    if (!inSeg(b.t)) return;
+    // свои шаги у самого микрофона: чуть разные по громкости и каналам, плюс шорох формы
+    const g = 0.32 + 0.08 * ((si * 7) % 3) / 2, side = si % 2 ? 0.9 : 1;
+    put(snd(surf.step[si % surf.step.length]), sec(b.t), g * side, g * (2 - side));
+    put(snd(suit[si % suit.length]), sec(b.t) + 0.02, 0.16, 0.16);
+    si++; steps++;
+  }, (b, k) => { if (inSeg(b.t)) { put(snd(surf.land[si++ % surf.land.length]), sec(b.t), 0.5 * k, 0.5 * k); steps++; } });
+  for (const p of players) {
+    const rows = p.rows.filter((r) => r.alive);
+    const hear = (b) => inSeg(b.t) && spatial(b.x, b.y, b.z + 8, b.t).m < STEP_HEAR_M;
+    walk(rows, (b) => {
+      if (!hear(b)) return;
+      const sp = spatial(b.x, b.y, b.z + 8, b.t, 2.2, 0.45);
+      put(snd(surf.step[si++ % surf.step.length]), sec(b.t) + sp.delay, sp.gl, sp.gr);
+      steps++;
+    }, (b, k) => {
+      if (!hear(b)) return;
+      const sp = spatial(b.x, b.y, b.z + 8, b.t, 3, 0.6);
+      put(snd(surf.land[si++ % surf.land.length]), sec(b.t) + sp.delay, sp.gl * k, sp.gr * k);
+      steps++;
+    });
+  }
+
   // микрофон нательной камеры: мягкий перегруз на громком
   const pcm = Buffer.alloc(len * 4);
   const drive = 1.6, norm = Math.tanh(drive);
@@ -229,7 +308,7 @@ try {
   h.writeUInt32LE(RATE, 24); h.writeUInt32LE(RATE * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34);
   h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
   fs.writeFileSync(out, Buffer.concat([h, pcm]));
-  process.stdout.write(JSON.stringify({ own, enemy, nades, c4, missing: [...cache].filter(([, s]) => !s).map(([k]) => k) }));
+  process.stdout.write(JSON.stringify({ own, enemy, nades, c4, steps, missing: [...cache].filter(([k, s]) => !s && !k.includes("@")).map(([k]) => k) }));
 } catch (e) {
   process.stderr.write(String(e && e.message ? e.message : e));
   process.exit(1);

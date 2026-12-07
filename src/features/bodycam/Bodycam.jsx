@@ -16,7 +16,7 @@ import "./bodycam.css";
 
 // карты в том же порядке, что в пуле; ready — есть уровень в проекте (bodycam.rs MAPS)
 const POOL = ["de_dust2", "de_mirage", "de_inferno", "de_nuke", "de_ancient", "de_anubis", "de_train", "de_overpass"];
-const SUPPORTED = ["de_dust2"];
+const SUPPORTED = ["de_dust2", "de_mirage"];
 const KEY = "cf-bodycam";
 const DEFAULTS = { engine: "", project: "", installDir: "", quality: "final", shake: 1 };
 const load = () => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return DEFAULTS; } };
@@ -83,6 +83,8 @@ export default function Bodycam({ Frame, Slider, demo, demoTitle, opening, info,
 
   const map = info?.map || "";
   const mapOk = SUPPORTED.includes(map);
+  // карта поддерживается, но её уровень ещё не собран в проекте (бодикам ставился до её появления) — нужно «Обновить»
+  const mapMissing = mapOk && !!st?.project && !st.maps.includes(map);
   // выбранный момент — раунд; помнится для пары «демка + игрок», при смене выбор сбрасывается
   const pickKey = `${demo?.path}|${playerId}`;
   const [picked, setPicked] = useState({ k: "", r: null });
@@ -157,7 +159,7 @@ export default function Bodycam({ Frame, Slider, demo, demoTitle, opening, info,
           engine: cfg.engine, project: cfg.project, hlae: paths.hlae, cs2: paths.cs2 || "", out: paths.out || "",
           quality: cfg.quality,
           // стиль «Кино / после дождя» всегда, если он установлен в проекте UE; трассеры, смоки и гранаты всегда включены
-          style: st?.rain ? "rain" : "bodycam", shake: cfg.shake, tracers: true, smoke: true, nades: true,
+          style: st?.rain_maps?.includes(map) ? "rain" : "bodycam", shake: cfg.shake, tracers: true, smoke: true, nades: true,
         },
       });
       setResult(file);
@@ -178,7 +180,7 @@ export default function Bodycam({ Frame, Slider, demo, demoTitle, opening, info,
   const weakGpu = st?.vram_gb != null && st.vram_gb < VRAM_FINAL_GB;
   const eta = run?.eta ?? null;
 
-  const dust2Demos = archive.filter((d) => SUPPORTED.includes(d.info?.map));
+  const okDemos = archive.filter((d) => SUPPORTED.includes(d.info?.map));
   const me = players.find((p) => p.id === playerId);
 
   return (
@@ -270,7 +272,7 @@ export default function Bodycam({ Frame, Slider, demo, demoTitle, opening, info,
 
       {/* карты */}
       <Frame title={tr("Карты")} meta={tr("{0} из {1}", SUPPORTED.length, POOL.length)} className="span-2"
-        help={tr("Для каждой карты в Unreal собирается свой уровень: геометрия из CS2, свет, коллизия, материалы. Пока готов Dust2, остальные добавятся в следующих версиях.")}>
+        help={tr("Для каждой карты в Unreal собирается свой уровень: геометрия из CS2, свет, коллизия, материалы. Пока готовы Dust2 и Mirage, остальные добавятся в следующих версиях.")}>
         <ul className="bc-maps">
           {POOL.map((m) => {
             const ready = SUPPORTED.includes(m) && (!st || st.maps.includes(m));
@@ -300,13 +302,13 @@ export default function Bodycam({ Frame, Slider, demo, demoTitle, opening, info,
         )}
         {!demo ? (
           <div className="bc-empty">
-            <p>{tr("Открой демку с Dust2 - найденные моменты появятся здесь.")}</p>
+            <p>{tr("Открой демку с Dust2 или Mirage - найденные моменты появятся здесь.")}</p>
             <div className="bc-empty__btns">
               <button type="button" className="go go--ghost" onClick={onPickFile}>{tr("Выбрать .dem")}</button>
             </div>
-            {dust2Demos.length > 0 && (
+            {okDemos.length > 0 && (
               <ul className="bc-arch">
-                {dust2Demos.slice(0, 6).map((d) => (
+                {okDemos.slice(0, 6).map((d) => (
                   <li key={d.path}><button type="button" className="chip" onClick={() => onOpenDemo(d.path)}>{d.title || d.file || d.path.split(/[\\/]/).pop()}</button></li>
                 ))}
               </ul>
@@ -316,12 +318,20 @@ export default function Bodycam({ Frame, Slider, demo, demoTitle, opening, info,
           <p className="dim mono">{tr("разбираю демку...")}</p>
         ) : !mapOk ? (
           <div className="bc-empty">
-            <p>{tr("{0} пока не поддерживается: в Unreal готов только Dust2. Открой демку с Dust2.", mapName(map))}</p>
+            <p>{tr("{0} пока не поддерживается: в Unreal готовы Dust2 и Mirage. Открой демку с одной из них.", mapName(map))}</p>
             <div className="bc-empty__btns">
               <button type="button" className="go go--ghost" onClick={onPickFile}>{tr("Другая демка")}</button>
-              {dust2Demos.slice(0, 4).map((d) => (
+              {okDemos.slice(0, 4).map((d) => (
                 <button key={d.path} type="button" className="chip" onClick={() => onOpenDemo(d.path)}>{d.title || d.file || d.path.split(/[\\/]/).pop()}</button>
               ))}
+            </div>
+          </div>
+        ) : mapMissing && !needInstall ? (
+          <div className="bc-empty">
+            <p>{tr("Уровень {0} еще не собран в твоем проекте Unreal. Его нужно докачать из CS2: ~2 ГБ, ~15 мин.", mapName(map))}</p>
+            <div className="bc-empty__btns">
+              {update.length > 0 && <button type="button" className="go" onClick={() => setShowUpdate(true)}>{tr("Докачать карту")}</button>}
+              <button type="button" className="go go--ghost" onClick={onPickFile}>{tr("Другая демка")}</button>
             </div>
           </div>
         ) : (

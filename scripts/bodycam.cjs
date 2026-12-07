@@ -8,6 +8,7 @@
 //   nades.json     — [{ k: he|flash|smoke|molotov|incgrenade|decoy, p: [[tick, x, y, z]], det, x, y, z, end }] — полёт и разрыв
 //   bomb.json      — { plant: { t, x, y, z, yaw } | null, begin: [tick], explode: tick | null, defuse: tick | null }
 //   blind.json     — [[tick, секунд]] — когда игрока ослепила флешка
+//   meta.json      — { map, team } — карта и команда игрока (2 = T, 3 = CT)
 // stdout: JSON { map, ticks, weapons: { имя: тиков }, enemies, smokes, fires }
 const fs = require("fs");
 const path = require("path");
@@ -155,6 +156,8 @@ try {
   fs.writeFileSync(path.join(outDir, "players.json"), JSON.stringify(players));
   fs.writeFileSync(path.join(outDir, "vm_events.json"), JSON.stringify({ weapon, fires: myFires, reloads, throws: myThrows, plants }));
   fs.writeFileSync(path.join(outDir, "smokes.json"), JSON.stringify(smokes));
+  // карта и команда игрока — для звука шагов (поверхность карты, шорох формы T/CT)
+  fs.writeFileSync(path.join(outDir, "meta.json"), JSON.stringify({ map, team: mine.team }));
 
   // сколько тиков игрок держал каждое оружие внутри самого отрезка — модель в руках пока только AK-47
   const weapons = {};

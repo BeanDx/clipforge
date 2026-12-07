@@ -12,7 +12,7 @@
 - `Content/Smoke` — облако VDB (JangaFX Cloud Pack, CC0).
 - `Scripts/scene.py` — сборка сцены и секвенции по данным из демки; `look_bodycam.env`, `comp_bodycam.txt` — вид и
   надписи. `/Game/Seq` (Shot, RenderCfg) и `MI_Smoke_*` scene.py создаёт сам.
-- `Scripts/import_map.py`, `blend_mats.py` — карта в `/Game/Maps/Dust2`.
+- `Scripts/import_map.py`, `blend_mats.py` — карта в `/Game/Maps/<уровень>` (`CF_MAP=de_mirage CF_MAPLEVEL=Mirage`, по умолчанию Dust2).
 - `Scripts/vm_import_batch.py`, `vm_import_any.py`, `vm_fixmat.py`, `anim_precise.py` — руки и оружие.
 - `Scripts/agent_import.py` — модель соперника.
 - `Scripts/build/vm` — выгрузка viewmodel из CS2: `build_all.sh` (Source 2 Viewer → `merge.cjs` → Blender `to_fbx2.py`),

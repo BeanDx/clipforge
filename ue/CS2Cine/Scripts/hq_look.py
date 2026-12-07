@@ -1,8 +1,8 @@
-# "Кино"-свет для теста в Dust2_HQ: объёмный туман, лучи солнца, bloom, хроматическая аберрация. Только в копии карты.
+# "Кино"-свет в копии карты <уровень>_HQ: объёмный туман, лучи солнца, bloom, хроматическая аберрация. Только в копии карты.
 # py ".../hq_look.py" [sun_pitch] [sun_yaw] [fog_density] [vol_scatter] [fringe]
 import unreal, sys
 world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-assert world.get_name() == "Dust2_HQ", "открыта не копия карты"
+assert world.get_name().endswith("_HQ"), "открыта не копия карты"
 a = [float(x) for x in sys.argv[1:]] + [None] * 5
 SUN_P = a[0] if a[0] is not None else -50.0
 SUN_Y = a[1] if a[1] is not None else 47.0

@@ -168,38 +168,41 @@ pub(crate) fn blender(c: &Ctx) -> Result<(), String> {
     if blender_exe(&c.tools).exists() { Ok(()) } else { Err("не удалось распаковать Blender".into()) }
 }
 
-// ---- карта Dust2: выгрузка карты, текстуры слоёв, чистка glTF, импорт уровня и двухслойные материалы ----
-pub(crate) fn map(c: &Ctx) -> Result<(), String> {
-    let src = c.proj.join("Saved").join("map_src").join("de_dust2");
+// ---- карта: выгрузка карты, текстуры слоёв, чистка glTF, импорт уровня /Game/Maps/<lvl> и двухслойные материалы ----
+// map — карта CS2 (de_dust2), lvl — уровень в UE (Dust2); шаги прогресса: 5
+pub(crate) fn map(c: &Ctx, map: &str, lvl: &str) -> Result<(), String> {
+    let src = c.proj.join("Saved").join("map_src").join(map);
     fs::create_dir_all(&src).map_err(|e| e.to_string())?;
-    let gltf = src.join("de_dust2.gltf");
+    let gltf = src.join(format!("{map}.gltf"));
     let prep = c.proj.join("Scripts").join("build").join("map").join("map_prep.cjs");
     (c.progress)(0, 5);
     if !gltf.exists() {
-        c.s2v(&c.csgo.join("maps").join("de_dust2.vpk"), "maps/de_dust2.vmap_c", &gltf,
-              &["--gltf_export_materials", "--gltf_textures_adapt"], "map_s2v")?;
-        if !gltf.exists() { return Err("Source 2 Viewer не выгрузил карту de_dust2 (лог: install_logs/map_s2v.log)".into()); }
+        let vpk = c.csgo.join("maps").join(format!("{map}.vpk"));
+        if !vpk.exists() { return Err(format!("в CS2 нет карты {map}: проверь файлы игры в Steam")); }
+        c.s2v(&vpk, &format!("maps/{map}.vmap_c"), &gltf,
+              &["--gltf_export_materials", "--gltf_textures_adapt"], &format!("{map}_s2v"))?;
+        if !gltf.exists() { return Err(format!("Source 2 Viewer не выгрузил карту {map} (лог: install_logs/{map}_s2v.log)")); }
     }
     (c.progress)(1, 5);
-    c.node(&prep, &["need", &path_str(&src)], "map_need")?;
+    c.node(&prep, &["need", &path_str(&src), map], &format!("{map}_need"))?;
     let need = fs::read_to_string(src.join("need_textures.txt")).unwrap_or_default();
     if !need.trim().is_empty() {
         let mut cmd = Command::new(&c.s2v);
         cmd.arg("-i").arg(c.csgo.join("pak01_dir.vpk")).arg("-f").arg(need.trim()).arg("-d").arg("-o").arg(src.join("layers"));
-        c.run(cmd, "map_layers")?;
+        c.run(cmd, &format!("{map}_layers"))?;
     }
     (c.progress)(2, 5);
-    let out = c.node(&prep, &["prep", &path_str(&src)], "map_prep")?;
-    if !src.join("de_dust2_ue.gltf").exists() { return Err(format!("не подготовилась карта: {}", out.trim())); }
+    let out = c.node(&prep, &["prep", &path_str(&src), map], &format!("{map}_prep"))?;
+    if !src.join(format!("{map}_ue.gltf")).exists() { return Err(format!("не подготовилась карта {map}: {}", out.trim())); }
     (c.progress)(3, 5);
     // повторная сборка — с чистого места: старый уровень и меши карты UE переиспользует, а не заменяет
-    let _ = fs::remove_file(c.content("Maps/Dust2.umap"));
-    let _ = fs::remove_dir_all(c.content("Dust2"));
-    let env = [("CF_MAPSRC", path_str(&src))];
-    c.ue("import_map.py", &env, "map_import")?;
-    if !c.content("Maps/Dust2.umap").exists() { return Err("уровень Dust2 не создался (лог: install_logs/map_import.log)".into()); }
+    let _ = fs::remove_file(c.content(&format!("Maps/{lvl}.umap")));
+    let _ = fs::remove_dir_all(c.content(lvl));
+    let env = [("CF_MAPSRC", path_str(&src)), ("CF_MAP", map.to_string()), ("CF_MAPLEVEL", lvl.to_string())];
+    c.ue("import_map.py", &env, &format!("{map}_import"))?;
+    if !c.content(&format!("Maps/{lvl}.umap")).exists() { return Err(format!("уровень {lvl} не создался (лог: install_logs/{map}_import.log)")); }
     (c.progress)(4, 5);
-    c.ue("blend_mats.py", &env, "map_blend")?;
+    c.ue("blend_mats.py", &env, &format!("{map}_blend"))?;
     (c.progress)(5, 5);
     Ok(())
 }
@@ -336,11 +339,10 @@ pub(crate) fn agents(c: &Ctx) -> Result<(), String> {
     Ok(())
 }
 
-// ---- стиль «Кино / после дождя»: CC0-текстуры, копия уровня Dust2_HQ, материалы и свет ----
-pub(crate) fn rain(c: &Ctx) -> Result<(), String> {
+// CC0-текстуры Poly Haven для стиля «после дождя» (уже скачанные не трогаем); прогресс — шагами 0..total
+fn cc0_textures(c: &Ctx, total: u64) -> Result<PathBuf, String> {
     let tex = c.proj.join("Saved").join("cc0_tex");
     fs::create_dir_all(&tex).map_err(|e| e.to_string())?;
-    let total = (CC0.len() * CC0_MAPS.len()) as u64 + 1;
     let mut i = 0u64;
     for set in CC0 {
         for m in CC0_MAPS {
@@ -356,10 +358,37 @@ pub(crate) fn rain(c: &Ctx) -> Result<(), String> {
             i += 1; (c.progress)(i, total);
         }
     }
-    let lvl = format!("Maps/{}.umap", crate::bodycam::RAIN_LEVEL);
-    fs::copy(c.content("Maps/Dust2.umap"), c.content(&lvl)).map_err(|e| format!("не удалось скопировать уровень Dust2: {e}"))?;
-    let log = c.ue("hq_setup.py", &[("CF_CC0_TEX", path_str(&tex))], "rain_setup")?;
-    if !log.contains("CF HQ done") { return Err("не собрался стиль «после дождя» (лог: install_logs/rain_setup.log)".into()); }
+    Ok(tex)
+}
+
+// копия уровня <lvl>_HQ с CC0-рельефом, мокрой землёй и светом «после дождя»
+fn rain_copy(c: &Ctx, tex: &Path, map: &str, lvl: &str) -> Result<(), String> {
+    let hq = crate::bodycam::rain_level(lvl);
+    fs::copy(c.content(&format!("Maps/{lvl}.umap")), c.content(&format!("Maps/{hq}.umap"))).map_err(|e| format!("не удалось скопировать уровень {lvl}: {e}"))?;
+    let log = c.ue("hq_setup.py", &[("CF_CC0_TEX", path_str(tex)), ("CF_HQLEVEL", hq.clone()), ("CF_MAP", map.to_string())], &format!("{map}_rain"))?;
+    if !log.contains("CF HQ done") { return Err(format!("не собрался стиль «после дождя» для {lvl} (лог: install_logs/{map}_rain.log)")); }
+    Ok(())
+}
+
+// ---- стиль «Кино / после дождя» для Dust2: CC0-текстуры, копия уровня Dust2_HQ, материалы и свет ----
+pub(crate) fn rain(c: &Ctx) -> Result<(), String> {
+    let total = (CC0.len() * CC0_MAPS.len()) as u64 + 1;
+    let tex = cc0_textures(c, total)?;
+    rain_copy(c, &tex, "de_dust2", "Dust2")?;
+    (c.progress)(total, total);
+    Ok(())
+}
+
+// ---- отдельная карта целиком (этап "mirage"): уровень из CS2 + его копия «после дождя» ----
+// Отдельным этапом, чтобы у тех, у кого бодикам уже стоит, докачалась только новая карта.
+pub(crate) fn extra_map(c: &Ctx, map: &str, lvl: &str) -> Result<(), String> {
+    let total = 7u64;
+    let p5 = |d: u64, t: u64| (c.progress)(d.min(t), total);
+    let sub = Ctx { proj: c.proj.clone(), tools: c.tools.clone(), csgo: c.csgo.clone(), engine: c.engine.clone(), s2v: c.s2v.clone(), cancel: c.cancel, progress: &p5 };
+    self::map(&sub, map, lvl)?;
+    let tex = cc0_textures(&Ctx { progress: &|_, _| {}, ..sub }, 1)?;
+    (c.progress)(6, total);
+    rain_copy(c, &tex, map, lvl)?;
     (c.progress)(total, total);
     Ok(())
 }
@@ -383,7 +412,7 @@ pub(crate) fn shaders(c: &Ctx) -> Result<(), String> {
     w("players.json", &serde_json::json!([]))?;
     let scripts = c.proj.join("Scripts");
     let mut env = crate::bodycam::read_env(&scripts.join("look_bodycam.env"));
-    let rain = c.content(&format!("Maps/{}.umap", crate::bodycam::RAIN_LEVEL)).exists() && scripts.join("look_rain.env").exists();
+    let rain = c.content(&format!("Maps/{}.umap", crate::bodycam::rain_level("Dust2"))).exists() && scripts.join("look_rain.env").exists();
     if rain {
         for (k, v) in crate::bodycam::read_env(&scripts.join("look_rain.env")) { env.retain(|(a, _)| *a != k); env.push((k, v)); }
     }
@@ -398,7 +427,7 @@ pub(crate) fn shaders(c: &Ctx) -> Result<(), String> {
     let log = c.ue("scene.py", &envr, "warmup_scene")?;
     if !log.contains("CF scene done") { return Err("пробная сцена не собралась (лог: install_logs/warmup_scene.log)".into()); }
     (c.progress)(1, 2);
-    let lvl = if rain { crate::bodycam::RAIN_LEVEL } else { "Dust2" };
+    let lvl = if rain { crate::bodycam::rain_level("Dust2") } else { "Dust2".to_string() };
     let mut cmd = Command::new(crate::bodycam::cmd_exe(&c.engine));
     cmd.arg(c.proj.join("CS2Cine.uproject")).arg(format!("/Game/Maps/{lvl}"))
         .args(["-game", "-MoviePipelineConfig=/Game/Seq/RenderCfg", "-LevelSequence=/Game/Seq/Shot", "-windowed", "-resX=1280", "-resY=720",

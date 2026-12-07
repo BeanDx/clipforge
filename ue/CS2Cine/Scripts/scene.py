@@ -440,58 +440,187 @@ def tracer_material():
     MEL.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     MEL.recompile_material(m); lib.save_asset(P_, False)
     return m
+# Карта импортирована с Nanite и без данных коллизии — лучи физики UE по ней ничего не находят. Поэтому луч считаем сами:
+# по габаритам мешей карты отбираем те, через которые он проходит, и ищем ближайший треугольник (Möller–Trumbore).
+_RAY_BOXES, _RAY_TRIS = None, {}
+def _ray_boxes():
+    global _RAY_BOXES
+    if _RAY_BOXES is None:
+        _RAY_BOXES = []
+        for a_ in eas.get_all_level_actors():
+            if type(a_).__name__ != "StaticMeshActor" or a_.get_actor_label().startswith("CF_"): continue
+            c_ = a_.static_mesh_component
+            if not c_ or not c_.static_mesh: continue
+            o_, e_ = a_.get_actor_bounds(False)
+            _RAY_BOXES.append(((o_.x - e_.x, o_.y - e_.y, o_.z - e_.z), (o_.x + e_.x, o_.y + e_.y, o_.z + e_.z), a_))
+    return _RAY_BOXES
+def _ray_tris(a_):
+    k_ = a_.get_path_name()
+    if k_ not in _RAY_TRIS:
+        c_ = a_.static_mesh_component; sm_ = c_.static_mesh; xf = c_.get_world_transform(); out = []
+        for si in range(sm_.get_num_sections(0)):
+            try: sec_ = unreal.ProceduralMeshLibrary.get_section_from_static_mesh(sm_, 0, si)
+            except Exception: continue
+            w_ = [xf.transform_location(q) for q in sec_[0]]; w_ = [(q.x, q.y, q.z) for q in w_]; ix = sec_[1]
+            for i in range(0, len(ix) - 2, 3):
+                p0, p1, p2 = w_[ix[i]], w_[ix[i + 1]], w_[ix[i + 2]]
+                out.append((p0, (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]), (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])))
+        _RAY_TRIS[k_] = out
+    return _RAY_TRIS[k_]
+def ray_hit(o, d, tmax):
+    """Ближайшее попадание луча o + d*t (UE, см; d единичный) в карту, t ≤ tmax; иначе None."""
+    o = (o.x, o.y, o.z); d = (d.x, d.y, d.z)
+    inv = [1.0 / x if abs(x) > 1e-9 else None for x in d]
+    cand = []
+    for lo, hi, a_ in _ray_boxes():
+        t0, t1, ok = 0.0, tmax, True
+        for i in range(3):
+            if inv[i] is None:
+                if o[i] < lo[i] or o[i] > hi[i]: ok = False; break
+                continue
+            u0, u1 = (lo[i] - o[i]) * inv[i], (hi[i] - o[i]) * inv[i]
+            if u0 > u1: u0, u1 = u1, u0
+            t0, t1 = max(t0, u0), min(t1, u1)
+            if t0 > t1: ok = False; break
+        if ok: cand.append((t0, a_))
+    best = tmax
+    for t0, a_ in sorted(cand, key=lambda q: q[0]):
+        if t0 >= best: break
+        for p0, e1, e2 in _ray_tris(a_):
+            px, py, pz = d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]
+            det = e1[0] * px + e1[1] * py + e1[2] * pz
+            if -1e-7 < det < 1e-7: continue
+            f_ = 1.0 / det; sx, sy, sz = o[0] - p0[0], o[1] - p0[1], o[2] - p0[2]
+            u = (sx * px + sy * py + sz * pz) * f_
+            if u < 0 or u > 1: continue
+            qx, qy, qz = sy * e1[2] - sz * e1[1], sz * e1[0] - sx * e1[2], sx * e1[1] - sy * e1[0]
+            v = (d[0] * qx + d[1] * qy + d[2] * qz) * f_
+            if v < 0 or u + v > 1: continue
+            t = (e2[0] * qx + e2[1] * qy + e2[2] * qz) * f_
+            if 1.0 < t < best: best = t
+    return best if best < tmax else None
+
+# дуло каждой пушки в осях камеры (см, X вперёд, Y вправо, Z вверх): кость wpnTip в первом кадре клипа выстрела,
+# повёрнутая как вьюмодель (CF_VM_YAW) и сдвинутая на viewmodel_offset; руки сжаты к объективу (VMK) по тому же лучу,
+# поэтому трассер с этой точки в кадре начинается ровно у видимого дула
+_MZ = {}
+def muzzle_of(k):
+    if k in _MZ: return _MZ[k]
+    mz = unreal.Vector(55.0, 9.0, -4.0)
+    try:
+        W_ = WEAPONS[k]; CL_ = json.load(open(os.path.join(VMDIR, W_["clips"])))
+        pose = unreal.AnimPoseExtensions.get_anim_pose_at_time(unreal.load_asset(W_["anim"]), (CL_["offsets"][W_["shoot"]] + 1) / CL_["fps"], unreal.AnimPoseEvaluationOptions())
+        p = unreal.AnimPoseExtensions.get_bone_pose(pose, "wpnTip", unreal.AnimPoseSpaces.WORLD).translation
+        if p.length() > 5:
+            yw = math.radians(float(os.environ.get("CF_VM_YAW", "-90")))
+            mz = unreal.Vector(p.x * math.cos(yw) - p.y * math.sin(yw), p.x * math.sin(yw) + p.y * math.cos(yw) + 2.5 * 2.54, p.z - 1.5 * 2.54)
+    except Exception as e: unreal.log_warning(f"CF muzzle {k}: {e}")
+    _MZ[k] = mz
+    unreal.log(f"CF muzzle {k}: {mz.x:.1f},{mz.y:.1f},{mz.z:.1f}")
+    return mz
+
+# ---- трассеры пуль: свои (CF_TRACER=1, по умолчанию в bodycam) и соперников (CF_TRACER_ENEMY=1, по умолчанию выключены) ----
+# Пуля летит от дула к точке, куда смотрел стрелок (луч из глаз по геометрии карты), ~715 м/с; в кадре — отрезок,
+# который она прошла за открытый затвор. Каждый трассер — тонкий цилиндр с аддитивным светящимся материалом.
 if os.environ.get("CF_TRACER", "1" if LOOK == "bodycam" else "0") == "1":
     EVERY = max(1, int(os.environ.get("CF_TRACER_EVERY", "1")))
-    shots = sorted({fr_of(t) for t, wn in EV["fires"] if wkey(wn) in GUNS and 0 <= fr_of(t) < frames})[::EVERY]
-    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-    MZ = unreal.Vector(55.0, 9.0, -4.0)  # дуло в осях камеры (точка вьюмодели)
     mat = tracer_material()
     V = 71500.0 / FPS            # см за кадр
     SEG = 71500.0 * 0.5 / FPS    # длина штриха: путь за полкадра (затвор 180°)
-    W = float(os.environ.get("CF_TRACER_W", "1.6"))  # толщина, см
+    W = float(os.environ.get("CF_TRACER_W", "0.35"))  # толщина, см (у объектива фишай раздувает её в разы)
+    START = float(os.environ.get("CF_TRACER_START", "150"))  # трассер соперника загорается в стольких см от его дула
+    FAR = 8000.0                 # куда летит пуля, если ни во что не попала, см
     cyl = unreal.load_asset("/Engine/BasicShapes/Cylinder")
-    n_ok = 0
-    for f0 in shots:
+    aim = lambda yaw_, pit_: unreal.Vector(math.cos(math.radians(-pit_)) * math.cos(math.radians(90.0 - yaw_)), math.cos(math.radians(-pit_)) * math.sin(math.radians(90.0 - yaw_)), math.sin(math.radians(-pit_)))
+    cam_at = lambda f_: unreal.Vector(BC_POSE[min(f_, frames - 1)][0], BC_POSE[min(f_, frames - 1)][1], BC_POSE[min(f_, frames - 1)][2]) if BC_POSE else None
+    n_tr = {"me": 0, "enemy": 0, "hit": 0}
+    PIECES = 7  # на сколько цилиндров делится первый кадр своей пули
+    REF = 600.0  # толщина W видна как у штриха в 6 м от камеры: дальше штрих шире, ближе уже — на экране одинаковый
+    def tracer(f0, mz, hit, tag):
+        path = hit - mz; dist = path.length()
+        if dist < 120: return
+        u = path / dist
+        rot = unreal.MathLibrary.make_rot_from_z(u)
+        HIDE = (0.0, 0.0, -100000.0, 0.0, 0.0, 0.0, 0.01, 0.01, 0.01)
+        def actor(mesh, suffix):
+            a = eas.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(0, 0, -100000)); a.set_actor_label(f"CF_Tracer_{tag}_{f0}{suffix}")
+            smc = a.static_mesh_component; smc.set_static_mesh(mesh); smc.set_material(0, mat)
+            setp(smc, "mobility", unreal.ComponentMobility.MOVABLE); setp(smc, "cast_shadow", False)
+            ch_ = seq.add_possessable(a).add_track(unreal.MovieScene3DTransformTrack).add_section(); ch_.set_range(0, frames); ch_ = ch_.get_all_channels()
+            def key(fi, vals):
+                for i, v in enumerate(vals):
+                    ch_[i].add_key(unreal.FrameNumber(fi), v, 0.0, unreal.MovieSceneTimeUnit.DISPLAY_RATE, unreal.MovieSceneKeyInterpolation.CONSTANT)
+            if f0 > 0: key(0, HIDE)
+            return key
+        mine = tag == "me"
+        # свой: первый кадр — штрих от самого дула из нескольких кусков, дальше — по одному цилиндру на кадр
+        start = 3.0 if mine else START
+        kps = [actor(cyl, f"p{k}") for k in range(PIECES)] if mine else []
+        ky = actor(cyl, "")
+        i, last_c, last_y = 0, None, None
+        while True:
+            s0 = start + V * i; s1 = min(dist, s0 + SEG)
+            if s0 >= dist or f0 + i >= frames: break
+            c = mz + u * ((s0 + s1) / 2)
+            ce = cam_at(f0 + i)
+            far = (c - ce).length() if ce is not None else (s0 + s1) / 2
+            if mine and i == 0:
+                # первый кадр своей пули — от самого дула: несколько цилиндров, каждый толщиной по своему расстоянию
+                # до объектива, чтобы на экране штрих был ровно тонким от ствола до конца (у ствола он в ~50 см от камеры)
+                bnd = [s0 * (s1 / s0) ** (k / PIECES) for k in range(PIECES + 1)]
+                for k in range(PIECES):
+                    pc = mz + u * ((bnd[k] + bnd[k + 1]) / 2)
+                    w = W * ((pc - ce).length() if ce is not None else (bnd[k] + bnd[k + 1]) / 2 + 50) / REF
+                    kps[k](f0, (pc.x, pc.y, pc.z, rot.roll, rot.pitch, rot.yaw, w / 100.0, w / 100.0, (bnd[k + 1] - bnd[k]) / 100.0))
+                last_c = f0
+            elif not mine and ce is not None and far < 250 + (s1 - s0) / 2:
+                ky(f0 + i, HIDE)  # чужая пуля рядом с объективом — полоса на весь кадр: этот кадр пропускаем
+            else:
+                w = W * max(1.0, far / REF)
+                ky(f0 + i, (c.x, c.y, c.z, rot.roll, rot.pitch, rot.yaw, w / 100.0, w / 100.0, (s1 - s0) / 100.0)); last_y = f0 + i
+            i += 1
+        if last_c is not None and last_c + 1 < frames:
+            for kp in kps: kp(last_c + 1, HIDE)
+        if f0 + i < frames: ky(f0 + i, HIDE)
+    t_ray = time.time()
+    # свои: из дула пушки в руках, в точку прицела
+    wt_ = {t: wkey(n) for t, n in EV["weapon"]}
+    def gun_at(t):
+        k, best = None, -1
+        for tt, kk in wt_.items():
+            if tt <= t and tt > best and kk: k, best = kk, tt
+        return k
+    shots = sorted({(fr_of(t), wkey(wn) or gun_at(t)) for t, wn in EV["fires"] if wkey(wn) in GUNS and 0 <= fr_of(t) < frames})[::EVERY]
+    for f0, k in shots:
         t = T_FROM + f0 * TICK / FPS; r = at(t)
         eye = unreal.Vector(r["y"] * S, r["x"] * S, r["z"] * S)
-        yaw, pit = math.radians(90.0 - r["yaw"]), math.radians(-r["pitch"])
-        d = unreal.Vector(math.cos(pit) * math.cos(yaw), math.cos(pit) * math.sin(yaw), math.sin(pit))
-        hit = eye + d * 8000.0
-        try:
-            h = unreal.SystemLibrary.line_trace_single(world, eye + d * 30.0, eye + d * 8000.0, unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, False, [], unreal.DrawDebugTrace.NONE, True)
-            if h is not None:
-                ht = h.to_tuple()
-                if ht[0]: hit = ht[4]; n_ok += 1   # blocking_hit, ..., impact/location
-        except Exception as e: unreal.log_warning(f"CF tracer trace: {e}")
+        d = aim(r["yaw"], r["pitch"])
+        h = ray_hit(eye + d * 20.0, d, FAR)
+        if h is not None: n_tr["hit"] += 1
+        hit = eye + d * (20.0 + (h if h is not None else FAR))
         if BC_POSE:
             p = BC_POSE[min(f0, frames - 1)]
             ct = unreal.Transform(unreal.Vector(p[0], p[1], p[2]), unreal.Rotator(roll=p[3], pitch=p[4], yaw=p[5]), unreal.Vector(1, 1, 1))
         else:
             ct = unreal.Transform(eye, unreal.Rotator(roll=0, pitch=-r["pitch"], yaw=90.0 - r["yaw"]), unreal.Vector(1, 1, 1))
-        mz = ct.transform_location(MZ)
-        path = hit - mz; dist = path.length()
-        if dist < 200: continue
-        u = path / dist
-        rot = unreal.MathLibrary.make_rot_from_z(u)
-        a = eas.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(0, 0, -100000)); a.set_actor_label(f"CF_Tracer_{f0}")
-        smc = a.static_mesh_component; smc.set_static_mesh(cyl); smc.set_material(0, mat)
-        setp(smc, "mobility", unreal.ComponentMobility.MOVABLE); setp(smc, "cast_shadow", False)
-        b = seq.add_possessable(a)
-        ch_ = b.add_track(unreal.MovieScene3DTransformTrack).add_section(); ch_.set_range(0, frames); ch_ = ch_.get_all_channels()
-        def key(fi, vals):
-            for i, v in enumerate(vals):
-                ch_[i].add_key(unreal.FrameNumber(fi), v, 0.0, unreal.MovieSceneTimeUnit.DISPLAY_RATE, unreal.MovieSceneKeyInterpolation.CONSTANT)
-        HIDE = (0.0, 0.0, -100000.0, 0.0, 0.0, 0.0, 0.01, 0.01, 0.01)
-        if f0 > 0: key(0, HIDE)
-        i = 0
-        while True:
-            s0 = 60.0 + V * i; s1 = min(dist, s0 + SEG)   # трассер загорается чуть впереди дула
-            if s0 >= dist or f0 + i >= frames: break
-            c = mz + u * ((s0 + s1) / 2)
-            key(f0 + i, (c.x, c.y, c.z, rot.roll, rot.pitch, rot.yaw, W / 100.0, W / 100.0, (s1 - s0) / 100.0))
-            i += 1
-        if f0 + i < frames: key(f0 + i, HIDE)
-    unreal.log(f"CF tracers: {len(shots)} shots, {n_ok} hit map, muzzle {MZ}")
+        tracer(f0, ct.transform_location(muzzle_of(k if k in WEAPONS else "ak47")), hit, "me"); n_tr["me"] += 1
+    # соперники: из ствола у правого плеча, по их взгляду
+    if os.environ.get("CF_TRACER_ENEMY", "0") == "1" and os.environ.get("CF_PLAYERS"):
+        for pl in json.load(open(os.environ["CF_PLAYERS"])):
+            prow = {q["t"]: q for q in pl["rows"]}
+            for t in sorted(set(pl.get("fires") or []))[::EVERY]:
+                f0 = fr_of(t)
+                if not 0 <= f0 < frames: continue
+                q = prow.get(t) or min(pl["rows"], key=lambda x: abs(x["t"] - t))
+                if not q.get("alive", True) or wkey(q.get("w")) not in GUNS: continue
+                eye = unreal.Vector(q["y"] * S, q["x"] * S, (q["z"] + 64 - 18 * (q.get("duck") or 0)) * S)
+                d = aim(q["yaw"], q.get("pitch", 0))
+                right = unreal.Vector(-d.y, d.x, 0.0); right = right / max(1e-6, right.length())
+                mz = eye + d * 40.0 + right * 12.0 - unreal.Vector(0, 0, 12.0)
+                h = ray_hit(eye + d * 20.0, d, FAR)
+                if h is not None: n_tr["hit"] += 1
+                tracer(f0, mz, eye + d * (20.0 + (h if h is not None else FAR)), "en"); n_tr["enemy"] += 1
+    unreal.log(f"CF tracers: mine {n_tr['me']}, enemies {n_tr['enemy']}, hit map {n_tr['hit']}, ray {time.time() - t_ray:.1f}s, meshes {len(_RAY_TRIS)}")
 if os.environ.get("CF_VM", "1") == "1" and lib.does_asset_exist(WEAPONS["ak47"]["anim"]):
     cc.set_enable_first_person_field_of_view(True)
     cc.set_first_person_field_of_view(float(os.environ.get("CF_VM_FOV") or 2 * math.degrees(math.atan(math.tan(math.radians(34)) * 4 / 3))))  # viewmodel_fov 68
