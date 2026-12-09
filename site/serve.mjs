@@ -42,4 +42,4 @@ createServer(async (req, res) => {
   console.log(`Порт ${PORT} уже занят — скорее всего, сайт уже запущен: открой http://localhost:${PORT}`);
   console.log(`Или запусти на другом порту: set PORT=4322 && node site/serve.mjs`);
   process.exit(1);
-}).listen(PORT, () => console.log(`clipforge site: http://localhost:${PORT}  (Ctrl+C — остановить)`));
+}).listen(PORT, () => console.log(`FragLight site: http://localhost:${PORT}  (Ctrl+C — остановить)`));

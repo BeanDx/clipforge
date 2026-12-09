@@ -1,4 +1,4 @@
-// Лендинг clipforge: языки, анимации при прокрутке, шаги «как работает», калькулятор баллов
+// Лендинг FragLight: языки, анимации при прокрутке, шаги «как работает», калькулятор баллов
 // момента (те же правила, что src/features/demo/moments.js), актуальный релиз с GitHub.
 import { CONFIG } from "./config.js";
 import { buildMoments, tierOf } from "./moments.js";

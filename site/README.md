@@ -1,4 +1,4 @@
-# Лендинг clipforge
+# Лендинг FragLight
 
 Статический сайт без сборки. Деплой — `.github/workflows/pages.yml` (GitHub Pages, Source: GitHub Actions).
 
@@ -40,4 +40,4 @@ wasm-pack build --release --target no-modules --out-dir www/pkg
 ## Свой домен
 
 Купить домен → в DNS добавить `CNAME` на `beandx.github.io` → Settings → Pages → Custom domain.
-Потом поменять `https://beandx.github.io/clipforge/` в `index.html` (og:url, og:image, twitter:image, canonical).
+Потом поменять `https://beandx.github.io/FragLight/` в `index.html` (og:url, og:image, twitter:image, canonical).

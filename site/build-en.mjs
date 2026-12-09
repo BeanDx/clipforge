@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { EN, UI } from "./i18n.js";
 
 const SITE = dirname(fileURLToPath(import.meta.url));
-const BASE = "https://beandx.github.io/clipforge/";
+const BASE = "https://beandx.github.io/FragLight/";
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
@@ -41,7 +41,7 @@ export function buildEn(html) {
   };
   html = html.replace(/<title>[^<]*<\/title>/, `<title>${esc(UI.en.title)}</title>`);
   html = html.replace(/(<meta name="description" content=")[^"]*/, `$1${esc(UI.en.desc)}`);
-  html = html.replace(/(<meta property="og:title" content=")[^"]*/, "$1clipforge — CS2 demos to ready-made edits");
+  html = html.replace(/(<meta property="og:title" content=")[^"]*/, "$1FragLight — CS2 demos to ready-made edits");
   html = html.replace(/(<meta property="og:description" content=")[^"]*/, "$1Smart moments, slow-mo, music with 3D lyrics, skins, victim POV. Free and open source.");
   need('<html lang="ru">', '<html lang="en">');
   need(`<meta property="og:url" content="${BASE}">`, `<meta property="og:url" content="${BASE}en/">`);

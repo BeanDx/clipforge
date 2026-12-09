@@ -1,5 +1,5 @@
 // Копирует правила моментов из приложения в сайт (site/moments.js), чтобы разбор демки на сайте
-// считал баллы ровно как clipforge. Запуск из корня репозитория: node site/sync-moments.mjs
+// считал баллы ровно как FragLight. Запуск из корня репозитория: node site/sync-moments.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 
 let s = readFileSync("src/features/demo/moments.js", "utf8");
