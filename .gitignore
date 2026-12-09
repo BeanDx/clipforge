@@ -23,15 +23,20 @@ dist-ssr
 *.sln
 *.sw?
 
-# clipforge
+# FragLight
 *.dem
 *.mp4
 # ролики лендинга (site/make-media.mjs) — исключение
 !site/media/*.mp4
 # демо-ролик для README
 !docs/demo.mp4
-src-tauri/target
-src-tauri/parser
+# assembled by scripts/bundle-parser.cjs
+res/parser
+# old build folders
+src-tauri/
+# local build settings (target dir on another drive)
+.cargo/
+target/
 
 # ключи подписи обновлений никогда не коммитим
 *.key

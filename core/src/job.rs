@@ -1,0 +1,612 @@
+// Render job from the picked moments and clip settings: clips with trimming and cut gaps, damage,
+// victim POV replays, post-round reaction, voice chat, skins. Then the system check,
+// HLAE/ffmpeg/ReShade and rec::render.
+//
+// "FragLight HUD" and key frames are drawn by hud.rs; the spawn fly-around ("post-round reaction") is an
+// HLAE camera path built from the player's position (cine.cjs). Clips can come from several demos (a reel,
+// reel.rs), each with its own player, roster and skins, all recorded in one CS2 session. Music isn't supported yet.
+use crate::clip::{ClipSettings, GAP};
+use crate::demo::{Clip, Hurt, Member, Parsed};
+use crate::rec::host::Sink;
+use crate::skincat::Choice;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const TICK: f64 = 64.0;
+const STEAM64_BASE: u64 = 76561197960265728;
+const TAIL_DELAY: i64 = 64;
+/// a camera path point roughly every 0.1 s; HLAE smooths the curve in between
+const STEP: f64 = 6.0;
+
+/// Demo and player whose moments go into the render
+#[derive(Clone, Default)]
+pub struct Source {
+    pub demo: String,
+    pub player: String,
+    /// player slot in the demo (1..=10)
+    pub slot: u32,
+    pub roster: Vec<Member>,
+    pub hurts: Vec<Hurt>,
+    /// picked moments, by round
+    pub clips: Vec<Clip>,
+    pub skins: Choice,
+}
+
+impl Source {
+    pub fn of(p: &Parsed, player: &str, rounds: &BTreeSet<u32>, skins: Choice) -> Result<Source, String> {
+        let slot = p.players.iter().find(|x| x.id == player).and_then(|x| x.slot).filter(|s| (1..=10).contains(s));
+        let Some(slot) = slot else {
+            return Err(t!("Couldn't find the player's slot in the demo - try another demo").into());
+        };
+        Ok(Source {
+            demo: p.path.clone(),
+            player: player.to_string(),
+            slot,
+            roster: p.roster.clone(),
+            hurts: p.hurts.clone(),
+            clips: p.clips.iter().filter(|c| c.steamid == player && rounds.contains(&c.round)).cloned().collect(),
+            skins,
+        })
+    }
+
+    /// Reel moments from other demos: one source per "demo + player" pair, in the order they were added
+    pub fn from_reel(list: &[crate::reel::Entry]) -> Vec<Source> {
+        let mut out: Vec<Source> = Vec::new();
+        for e in list {
+            let sid = &e.clip.steamid;
+            if let Some(s) = out.iter_mut().find(|s| s.demo == e.demo && &s.player == sid) {
+                s.clips.push(e.clip.clone());
+                s.hurts.extend(e.hurts.iter().cloned());
+                continue;
+            }
+            out.push(Source {
+                demo: e.demo.clone(),
+                player: sid.clone(),
+                slot: e.slot,
+                roster: e.roster.clone(),
+                hurts: e.hurts.clone(),
+                clips: vec![e.clip.clone()],
+                skins: crate::skincat::choice(&e.demo, sid),
+            });
+        }
+        for s in &mut out {
+            s.clips.sort_by_key(|c| c.round);
+        }
+        out
+    }
+
+    /// Voice chat mask (voicePayload): (indices, indicesHigh)
+    fn voice(&self, mode: &str) -> (i64, i64) {
+        let me = self.roster.iter().find(|m| m.id == self.player).map(|m| m.team);
+        let mask = |team: bool| self.roster.iter().filter(|m| m.slot > 0 && (Some(m.team) == me) == team).fold(0i64, |a, m| a | (1 << (m.slot - 1)));
+        match mode {
+            "team" => (mask(true), 0),
+            "enemy" => (mask(false), 0),
+            "all" => (-1, -1),
+            _ => (0, 0),
+        }
+    }
+}
+
+pub struct Input {
+    /// the first one is usually the open demo, then the other demos of the reel
+    pub sources: Vec<Source>,
+    pub clip: ClipSettings,
+    pub hlae: String,
+    pub cs2: String,
+    pub out: String,
+    pub start_key: String,
+    /// working hardware encoder, if one was found
+    pub gpu: Option<String>,
+}
+
+/// A piece of a moment: copy of the clip with fields for render.rs
+#[derive(Clone)]
+struct Part {
+    c: Clip,
+    group: Option<u32>,
+    part: usize,
+    parts: usize,
+}
+
+/// "Cut gaps": a moment is split into pieces and the middle between distant kills is dropped
+fn split_gaps(c: &Clip, group: u32) -> Vec<Part> {
+    let (gap, after, before) = (GAP.0 as i64, GAP.1 as i64, GAP.2 as i64);
+    let min_cut = 3;
+    let raw = if c.raw_ticks.is_empty() { &c.kill_ticks } else { &c.raw_ticks };
+    let mut pairs: Vec<(i64, Option<String>)> = raw.iter().enumerate().map(|(j, t)| (*t, c.victims.get(j).cloned())).collect();
+    pairs.sort_by_key(|p| p.0);
+    let mut cuts = Vec::new();
+    for j in 1..pairs.len() {
+        let (a, b) = (pairs[j - 1].0, pairs[j].0);
+        if b - a <= gap * 64 {
+            continue;
+        }
+        let (from, to) = (a + after * 64, b - before * 64);
+        if to - from >= min_cut * 64 {
+            cuts.push((from, to));
+        }
+    }
+    if cuts.is_empty() {
+        return vec![Part { c: c.clone(), group: None, part: 0, parts: 1 }];
+    }
+    let mut bounds = Vec::new();
+    let mut s = c.start;
+    for (from, to) in cuts {
+        bounds.push((s, from));
+        s = to;
+    }
+    bounds.push((s, c.end));
+    let n = bounds.len();
+    bounds
+        .into_iter()
+        .enumerate()
+        .map(|(part, (start, end))| {
+            let mine: Vec<&(i64, Option<String>)> = pairs.iter().filter(|p| p.0 >= start && p.0 <= end).collect();
+            let mut k = c.clone();
+            k.start = start;
+            k.end = end;
+            k.kills = mine.len() as u32;
+            k.kill_ticks = mine.iter().map(|p| p.0).collect();
+            k.raw_ticks = k.kill_ticks.clone();
+            k.victims = mine.iter().map(|p| p.1.clone().unwrap_or_default()).collect();
+            k.hs_ticks = c.hs_ticks.iter().copied().filter(|t| *t >= start && *t <= end).collect();
+            Part { c: k, group: Some(group), part, parts: n }
+        })
+        .collect()
+}
+
+fn account_id(steamid: &str) -> u64 {
+    steamid.parse::<u64>().map_or(0, |v| v.saturating_sub(STEAM64_BASE))
+}
+
+    /// Job clips as render::Clip JSON plus the source index of each
+fn clips(inp: &Input) -> Result<(Vec<Value>, Vec<usize>), String> {
+    let cs = &inp.clip;
+    let multi = inp.sources.iter().map(|s| s.demo.as_str()).collect::<BTreeSet<_>>().len() > 1;
+    let mut out = Vec::new();
+    let mut src = Vec::new();
+    let mut gi = 0u32;
+    for (si, so) in inp.sources.iter().enumerate() {
+        let slot_of = |id: &str| so.roster.iter().find(|m| m.id == id).map(|m| m.slot);
+        let vo = so.voice(&cs.voice);
+        for c0 in so.clips.iter().filter(|c| c.steamid == so.player) {
+            let mut c = c0.clone();
+            if cs.trim {
+                c.start = (c.start + ((1.5 - cs.pad.before) * TICK).round() as i64).max(0);
+                c.end += ((cs.pad.after - 2.0) * TICK).round() as i64;
+            } else {
+                c.start = (c.start - 192).max(0);
+                c.end += 192;
+            }
+            let parts = if cs.cut_gaps { split_gaps(&c, gi) } else { vec![Part { c, group: None, part: 0, parts: 1 }] };
+            gi += 1;
+            for pt in parts {
+                let c = &pt.c;
+                let hits: Vec<Value> = so
+                    .hurts
+                    .iter()
+                    .filter(|h| h.steamid == c.steamid && c.victims.contains(&h.victim) && h.tick >= c.start && h.tick <= c.end)
+                    .map(|h| json!({ "tick": h.tick, "dmg": h.dmg, "head": h.head }))
+                    .collect();
+                let mut j = json!({
+                    "accountId": account_id(&c.steamid),
+                    "name": c.name,
+                    "round": c.round,
+                    "start": c.start,
+                    "end": c.end,
+                    "slot": so.slot,
+                    "killTicks": c.kill_ticks,
+                    "hits": hits,
+                    "hsTicks": c.hs_ticks,
+                });
+                if let Some(g) = pt.group {
+                    j["group"] = json!(g);
+                }
+                if multi {
+                    j["demo"] = json!(so.demo);
+                    j["voice"] = json!([vo.0, vo.1]);
+                }
+            // "Post-round reaction": after the clip and replays comes the next round's spawn (last piece only)
+                if cs.fx.voice_tail && cs.voice != "none" && c.ends_round && pt.part + 1 == pt.parts {
+                    if let Some(r) = c.respawn {
+                        let from = r + TAIL_DELAY;
+                        let mut to = from + cs.tail_secs as i64 * 64;
+                        if let Some(n) = c.next_start {
+                            to = to.min(n - 8);
+                        }
+                        if to - from >= 64 {
+                            j["tail"] = json!({ "from": from, "to": to });
+                        }
+                    }
+                }
+                // replay through each victim's eyes
+                if cs.fx.cam_victim {
+                    if let Some(&kill) = c.kill_ticks.last() {
+                        let raw = if c.raw_ticks.is_empty() { &c.kill_ticks } else { &c.raw_ticks };
+                        let mut order: Vec<(i64, Option<&String>)> = raw.iter().enumerate().map(|(k, t)| (*t, c.victims.get(k))).collect();
+                        order.sort_by_key(|o| o.0);
+                        let victims: Vec<Value> = order.iter().filter_map(|(t, v)| Some(json!({ "kill": t, "slot": slot_of(v.as_ref()?)? }))).collect();
+                        let last = victims.last().and_then(|v| v["slot"].as_u64());
+                        j["cine"] = json!({ "kill": kill, "victimSlot": last, "victims": victims, "orbitXml": null, "orbitEnd": null });
+                    }
+                }
+                out.push(j);
+                src.push(si);
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(t!("no clips selected").into());
+    }
+    Ok((out, src))
+}
+
+    /// Spawn fly-around: from the start of the "reaction" the camera goes third
+    /// person, slow, wide and higher, so the player stays in frame while the voice chat reacts.
+    /// data is the cine.cjs measurement: { offset, yaw, pts: [[tick, x, y, z], ...] }
+pub fn tail_path(data: &Value, from: i64, to: i64, fov: f64) -> Option<String> {
+    let pts: Vec<[f64; 4]> = data["pts"]
+        .as_array()?
+        .iter()
+        .filter_map(|p| {
+            let a = p.as_array()?;
+            Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?, a.get(3)?.as_f64()?])
+        })
+        .collect();
+    if pts.is_empty() || to - from < 64 {
+        return None;
+    }
+    let yaw = data["yaw"].as_f64().unwrap_or(0.0);
+    let offset = data["offset"].as_f64().unwrap_or(0.0);
+    let (start, end) = (from as f64, (to - 4) as f64);
+    let (a0, a1, r0, dr, h0, dh) = (yaw + 180.0, yaw + 60.0, 110.0, 60.0, 30.0, 30.0);
+    let pos = |t: f64| -> [f64; 3] {
+        if t <= pts[0][0] {
+            return [pts[0][1], pts[0][2], pts[0][3]];
+        }
+        for w in pts.windows(2) {
+            if w[1][0] >= t {
+                let span = w[1][0] - w[0][0];
+                let f = if span == 0.0 { 0.0 } else { (t - w[0][0]) / span };
+                return [1, 2, 3].map(|j| w[0][j] + (w[1][j] - w[0][j]) * f);
+            }
+        }
+        let l = pts[pts.len() - 1];
+        [l[1], l[2], l[3]]
+    };
+    let mut body = String::new();
+    let mut t = start;
+    loop {
+        let tick = t.min(end);
+        let x = (tick - start) / (end - start);
+        let u = x * x * (3.0 - 2.0 * x);
+        let [px, py, pz] = pos(tick);
+        let tz = pz + 52.0;
+        let a = (a0 + (a1 - a0) * u).to_radians();
+        let (r, h) = (r0 + dr * u, h0 + dh * u);
+        let (cx, cy, cz) = (px + r * a.cos(), py + r * a.sin(), tz + h);
+        let yaw = (py - cy).atan2(px - cx).to_degrees();
+        let pitch = (cz - tz).atan2(r).to_degrees();
+        let time = offset + tick / TICK;
+        body += &format!("<p t=\"{time:.5}\" x=\"{cx:.2}\" y=\"{cy:.2}\" z=\"{cz:.2}\" fov=\"{fov}\" rx=\"0\" ry=\"{pitch:.3}\" rz=\"{yaw:.3}\"/>\n");
+        if tick >= end {
+            break;
+        }
+        t += STEP;
+    }
+    Some(format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<campath>\n<points>\n{body}</points>\n</campath>\n"))
+}
+
+/// Launch timestamp: "2026-12-09_15-40-12" (temp folder name and clip prefix)
+pub fn stamp() -> String {
+    #[cfg(windows)]
+    unsafe {
+        let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+        return format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    }
+    #[allow(unreachable_code)]
+    "render".into()
+}
+
+impl Input {
+    fn ultra(&self) -> bool {
+        self.clip.fx.rtx && self.clip.fx.ultra
+    }
+
+    /// Job for render.rs (JSON)
+    fn job(&self, demo: &str, hlae: &str, stamp: &str, clips: Vec<Value>) -> Value {
+        let cs = &self.clip;
+        let fx = &cs.fx;
+        let r = cs.res();
+        let (_, crf) = crate::clip::bitrate(r.0);
+        let crf = if self.ultra() { crf.saturating_sub(2).max(12) } else { crf };
+        let (vi, vh) = self.sources.first().map_or((0, 0), |s| s.voice(&cs.voice));
+        json!({
+            "demo": demo, "hlae": hlae, "cs2": self.cs2, "out": self.out,
+            "clips": clips,
+            "fps": cs.fps, "blur": cs.blur, "blurSamples": cs.blur_samples, "blurShort": cs.blur_short,
+            "fov": cs.fov, "width": r.3, "height": r.4, "crf": crf,
+            "vmFov": cs.vm.fov, "vmX": cs.vm.x, "vmY": cs.vm.y, "vmZ": cs.vm.z,
+            "voiceIndices": vi, "voiceIndicesHigh": vh,
+            "replayVoice": fx.replay_voice, "replayMark": fx.replay_mark,
+            "gpuEncoder": if cs.use_gpu { self.gpu.clone() } else { None },
+            "slowmo": fx.slowmo, "damage": fx.damage, "xray": fx.xray, "hideDemoUi": fx.hide_demo_ui, "potato": fx.potato,
+            "hud": fx.hud, "keys": fx.keys,
+            "stamp": stamp, "music": null, "reuseLast": false,
+            "killFlash": fx.kill_flash, "flashColor": fx.flash_color, "hsZoom": fx.hs_zoom,
+            "startKey": self.start_key,
+            "stretch": cs.stretch && cs.aspect == "4:3",
+            "merge": cs.merge.on, "keepParts": cs.merge.keep,
+            "partsDir": null,
+            "reshade": fx.rtx, "ultra": self.ultra(),
+        })
+    }
+
+    /// What from the selection doesn't make it into the recording yet (those effects have no renderer here yet)
+    pub fn missing(_cs: &ClipSettings) -> Vec<&'static str> {
+        Vec::new()
+    }
+}
+
+/// Pre-render problem: error blocks the render, warn asks first
+#[derive(Debug, Clone)]
+pub struct Issue {
+    pub error: bool,
+    pub text: String,
+}
+
+fn fill(t: &str, args: &[Value]) -> String {
+    let mut s = t.to_string();
+    for (i, a) in args.iter().enumerate() {
+        s = s.replace(&format!("{{{i}}}"), a.as_str().unwrap_or_default());
+    }
+    s
+}
+
+/// System check (preflight.rs): disk space, paths, driver, battery
+pub fn check(inp: &Input) -> Result<Vec<Issue>, String> {
+    let (clips, _) = clips(inp)?;
+    let cs = &inp.clip;
+    let r = cs.res();
+    let ultra = inp.ultra();
+    let rec_fps = cs.fps * cs.rec_mult();
+    let mult = if cs.fx.cam_victim { 1.6 } else { 1.0 };
+    let len = |c: &Value| (c["end"].as_f64().unwrap_or(0.0) - c["start"].as_f64().unwrap_or(0.0)) / TICK;
+    let secs: f64 = clips.iter().map(len).sum::<f64>() * mult;
+    let max_clip = clips.iter().map(len).fold(0.0, f64::max) * mult;
+    let plan = json!({
+        "out": inp.out, "cs2": inp.cs2, "hlae": inp.hlae, "demo": inp.sources.first().map(|s| s.demo.clone()).unwrap_or_default(),
+        "width": if ultra { r.3 * 2 } else { r.3 }, "height": if ultra { r.4 * 2 } else { r.4 },
+        "ultra": ultra, "recFps": rec_fps, "seconds": secs, "maxClipSeconds": max_clip,
+        "gpu": cs.use_gpu && inp.gpu.is_some(), "skins": inp.sources.iter().any(|s| !s.skins.is_empty()),
+    });
+    let plan = serde_json::from_value(plan).map_err(|e| e.to_string())?;
+    let issues = crate::rec::preflight::preflight(plan);
+    let v = serde_json::to_value(issues).map_err(|e| e.to_string())?;
+    Ok(v.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|i| Issue {
+                    error: i["level"] == "error",
+                    text: fill(i["text"].as_str().unwrap_or_default(), i["args"].as_array().map(Vec::as_slice).unwrap_or(&[])),
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+pub fn cs2_running() -> bool {
+    crate::rec::render::process_running("cs2.exe")
+}
+
+/// Prepare and start: HLAE for the current CS2, ffmpeg, ReShade, close CS2, repaint the demo, start
+/// recording. Returns once recording is running; after that render.rs reports progress through sink.
+/// stage is what's going on right now (for the status line).
+pub fn start(inp: Input, sink: Sink, stage: &dyn Fn(String), stop: &AtomicBool) -> Result<(), String> {
+    let stopped = || if stop.load(Ordering::SeqCst) { Err(t!("render stopped").to_string()) } else { Ok(()) };
+    let (mut clips, src) = clips(&inp)?;
+    stage(t!("checking HLAE...").into());
+    let hlae = crate::rec::hlae::ensure_hlae(sink.clone(), inp.hlae.clone()).unwrap_or_else(|_| inp.hlae.clone());
+    stopped()?;
+    stage("ffmpeg...".into());
+    crate::rec::ffmpeg::ensure_ffmpeg(sink.clone(), hlae.clone())?;
+    stopped()?;
+    if inp.clip.fx.rtx {
+        stage(t!("preparing ReShade...").into());
+        crate::rec::reshade::ensure_reshade(sink.clone())?;
+        stopped()?;
+    }
+    stage(t!("closing CS2...").into());
+    crate::rec::render::close_cs2()?;
+    let stamp = stamp();
+    let work = PathBuf::from(&inp.out).join(".clipforge_tmp").join(&stamp);
+    let (n, src) = (clips.len(), &src);
+    let mine = move |si: usize| (0..n).filter(move |&i| src[i] == si);
+    let range = |c: &Value| [c["start"].as_i64().unwrap_or(0), c["end"].as_i64().unwrap_or(0)];
+
+    // spawn fly-around: the player's position during the "reaction" comes from their demo
+    let tails: Vec<usize> = (0..clips.len()).filter(|&i| clips[i]["tail"].is_object()).collect();
+    if !tails.is_empty() {
+        stage(t!("spawn fly-around...").into());
+        for (si, so) in inp.sources.iter().enumerate() {
+            let idx: Vec<usize> = tails.iter().copied().filter(|&i| src[i] == si).collect();
+            if idx.is_empty() {
+                continue;
+            }
+            stopped()?;
+            let froms: Vec<i64> = idx.iter().map(|&i| clips[i]["tail"]["from"].as_i64().unwrap_or(0)).collect();
+                // without the measurement the "reaction" stays first person; the recording still works
+            let Ok(raw) = crate::rec::render::parse_cine(so.demo.clone(), so.player.clone(), serde_json::to_string(&froms).unwrap_or_default()) else { continue };
+            let data: Vec<Value> = serde_json::from_str(&raw).unwrap_or_default();
+            for (k, &i) in idx.iter().enumerate() {
+                let (from, to) = (clips[i]["tail"]["from"].as_i64().unwrap_or(0), clips[i]["tail"]["to"].as_i64().unwrap_or(0));
+                if let Some(xml) = data.get(k).and_then(|d| tail_path(d, from, to, inp.clip.fov as f64)) {
+                    clips[i]["tail"]["xml"] = json!(xml);
+                }
+            }
+        }
+    }
+
+    // skins: every "demo + player" pair plays from its own repainted copy, the original stays untouched
+    let multi = clips.iter().any(|c| c["demo"].is_string());
+    let mut demo = inp.sources.first().map(|s| s.demo.clone()).unwrap_or_default();
+    let painted: Vec<usize> = (0..inp.sources.len()).filter(|&si| !inp.sources[si].skins.is_empty()).collect();
+    for (k, &si) in painted.iter().enumerate() {
+        stopped()?;
+        let so = &inp.sources[si];
+        stage(if painted.len() > 1 { t!("repainting demo {k}/{n}...", k = k + 1, n = painted.len()) } else { t!("repainting demo...").into() });
+        let dst = work.join(if multi { format!("skins_{k}.dem") } else { "skins.dem".into() });
+        let dst = dst.to_string_lossy().into_owned();
+        let ranges = mine(si).map(|i| range(&clips[i])).map(|r| (r[0].max(0) as u32, r[1].max(0) as u32)).collect();
+        crate::skins::rewrite_skins(so.demo.clone(), dst.clone(), so.player.clone(), ranges, so.skins.plan())?;
+        if multi {
+            for i in mine(si).collect::<Vec<_>>() {
+                clips[i]["demo"] = json!(dst);
+            }
+        } else {
+            demo = dst;
+        }
+    }
+    if multi {
+        demo = clips[0]["demo"].as_str().unwrap_or(&demo).to_string();
+    }
+    stopped()?;
+
+    // ClipForge HUD and keys: frames for every clip in hud_N next to the recording
+    let panels = inp.clip.fx.hud == "match";
+    if panels || inp.clip.fx.keys {
+        stage(t!("preparing HUD...").into());
+        let mode = [panels.then_some("hud"), inp.clip.fx.keys.then_some("keys")].into_iter().flatten().collect::<Vec<_>>().join(",");
+        let mut states = vec![Value::Null; clips.len()];
+        for (si, so) in inp.sources.iter().enumerate() {
+            let idx: Vec<usize> = mine(si).collect();
+            if idx.is_empty() {
+                continue;
+            }
+            let ranges: Vec<[i64; 2]> = idx.iter().map(|&i| range(&clips[i])).collect();
+            let raw = crate::rec::render::parse_hud(so.demo.clone(), so.player.clone(), serde_json::to_string(&ranges).unwrap_or_default(), Some(mode.clone()))?;
+            let got: Vec<Value> = serde_json::from_str(&raw).map_err(|e| format!("HUD: {e}"))?;
+            for (k, i) in idx.into_iter().enumerate() {
+                states[i] = got.get(k).cloned().unwrap_or(Value::Null);
+            }
+        }
+        let r = inp.clip.res();
+        for (i, c) in clips.iter().enumerate() {
+            stopped()?;
+            stage(t!("preparing HUD: clip {i} of {n}", i = i + 1, n = clips.len()));
+            let [s, e] = range(c);
+            let end = (e - s) as f64 / TICK;
+            crate::hud::render_frames(&states[i], s, r.3, r.4, &work.join(format!("hud_{i}")), Some(end), panels, &|| stop.load(Ordering::SeqCst))?;
+        }
+    }
+    stage(String::new());
+    let job = serde_json::from_value(inp.job(&demo, &hlae, &stamp, clips)).map_err(|e| t!("render job: {e}", e))?;
+    crate::rec::render::start_render(sink, job)
+}
+
+pub fn cancel() {
+    crate::rec::render::cancel_render();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_parses_in_render() {
+        use crate::demo::{Hurt, Member, Player};
+        let mut cs = ClipSettings::default();
+        cs.voice = "team".into();
+        cs.fx.voice_tail = true;
+        let c = Clip {
+            steamid: "76561198000000001".into(),
+            name: "me".into(),
+            round: 3,
+            kills: 2,
+            start: 64 * 100,
+            end: 64 * 140,
+            kill_ticks: vec![64 * 102, 64 * 135],
+            victims: vec!["2".into(), "3".into()],
+            ends_round: true,
+            respawn: Some(64 * 160),
+            next_start: Some(64 * 175),
+            ..Clip::default()
+        };
+        let parsed = Parsed {
+            path: "x.dem".into(),
+            players: vec![Player { id: c.steamid.clone(), slot: Some(4), ..Player::default() }],
+            roster: vec![
+                Member { id: c.steamid.clone(), team: 2, slot: 4, ..Member::default() },
+                Member { id: "2".into(), team: 3, slot: 6, ..Member::default() },
+                Member { id: "3".into(), team: 3, slot: 7, ..Member::default() },
+            ],
+            hurts: vec![Hurt { steamid: c.steamid.clone(), victim: "2".into(), tick: 64 * 101, dmg: 27, head: false }],
+            clips: vec![c],
+            ..Parsed::default()
+        };
+        let src = Source::of(&parsed, "76561198000000001", &[3].into(), Choice::default()).unwrap();
+        let inp = Input {
+            sources: vec![src],
+            clip: cs,
+            hlae: "h".into(),
+            cs2: "c".into(),
+            out: "o".into(),
+            start_key: "f10".into(),
+            gpu: Some("h264_amf".into()),
+        };
+        let (cl, _) = clips(&inp).unwrap();
+        // gaps between kills are cut: two pieces of one group
+        assert_eq!(cl.len(), 2);
+        assert_eq!(cl[0]["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(cl[1]["cine"]["victimSlot"], 7);
+        assert!(cl[1]["tail"].is_object() && cl[0]["tail"].is_null());
+        assert_eq!(inp.sources[0].voice("team"), (1 << 3, 0));
+        let j = inp.job("x.dem", "h", "s", cl);
+        let _: crate::rec::render::Job = serde_json::from_value(j).expect("render.rs reads the job");
+    }
+
+    #[test]
+    fn reel_two_demos() {
+        use crate::demo::Member;
+        let c = |sid: &str, round| Clip { steamid: sid.into(), round, start: 6400, end: 7000, kill_ticks: vec![6500], victims: vec!["v".into()], ..Clip::default() };
+        let roster = |sid: &str, slot| vec![Member { id: sid.into(), team: 2, slot, ..Member::default() }, Member { id: "v".into(), team: 3, slot: 9, ..Member::default() }];
+        let e = |demo: &str, sid: &str, slot, round| crate::reel::Entry { demo: demo.into(), slot, roster: roster(sid, slot), clip: c(sid, round), ..Default::default() };
+        let list = vec![e("a.dem", "1", 2, 5), e("b.dem", "2", 3, 1), e("a.dem", "1", 2, 3)];
+        let sources = Source::from_reel(&list);
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources[0].clips.iter().map(|c| c.round).collect::<Vec<_>>(), vec![3, 5]);
+        let mut cs = ClipSettings::default();
+        cs.voice = "team".into();
+        let inp = Input { sources, clip: cs, hlae: "h".into(), cs2: "c".into(), out: "o".into(), start_key: "f10".into(), gpu: None };
+        let (cl, src) = clips(&inp).unwrap();
+        assert_eq!(src, vec![0, 0, 1]);
+        assert_eq!(cl[2]["demo"], "b.dem");
+        assert_eq!(cl[2]["slot"], 3);
+        assert_eq!(cl[2]["voice"], json!([1 << 2, 0]));
+        let _: crate::rec::render::Job = serde_json::from_value(inp.job("a.dem", "h", "s", cl)).expect("render.rs reads the job");
+    }
+
+    #[test]
+    fn tail_orbits_player() {
+        let d = json!({ "offset": 10.0, "yaw": 90.0, "pts": [[0, 0.0, 0.0, 0.0], [640, 64.0, 0.0, 0.0]] });
+        let xml = tail_path(&d, 0, 320, 90.0).unwrap();
+        assert!(xml.starts_with("<?xml") && xml.contains("<campath>"));
+        // the first point is behind the player (yaw+180), time shifted by offset
+        assert!(xml.contains(r#"<p t="10.00000" x="-0.00" y="-110.00""#), "{xml}");
+        assert!(tail_path(&d, 0, 40, 90.0).is_none());
+    }
+
+    #[test]
+    fn gaps_split_far_kills() {
+        let c = Clip { start: 0, end: 64 * 40, kill_ticks: vec![64 * 2, 64 * 30], victims: vec!["a".into(), "b".into()], ..Clip::default() };
+        let parts = split_gaps(&c, 0);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].c.end, 64 * 5);
+        assert_eq!(parts[1].c.start, 64 * 25);
+        assert_eq!(parts[1].c.victims, vec!["b".to_string()]);
+    }
+}

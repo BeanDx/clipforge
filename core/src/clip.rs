@@ -1,0 +1,249 @@
+// Clip settings (video, effects, camera, sound), same field format as the cf-clip key.
+// Stored in clip.json. With nothing saved, the video format comes from the default video settings.
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Fx {
+    pub slowmo: bool,
+    pub damage: bool,
+    pub xray: bool,
+    pub hide_demo_ui: bool,
+    /// full: the game's HUD, match: ClipForge HUD, game: as in game (mirv_pov), killfeed: killfeed only
+    pub hud: String,
+    pub keys: bool,
+    pub cam_victim: bool,
+    pub replay_mark: bool,
+    pub replay_voice: bool,
+    pub voice_tail: bool,
+    pub cam_orbit: bool,
+    pub kill_flash: bool,
+    pub flash_color: String,
+    pub hs_zoom: bool,
+    pub rtx: bool,
+    pub ultra: bool,
+    pub potato: bool,
+}
+
+impl Default for Fx {
+    fn default() -> Self {
+        Fx {
+            slowmo: false,
+            damage: false,
+            xray: false,
+            hide_demo_ui: true,
+            hud: "full".into(),
+            keys: false,
+            cam_victim: true,
+            replay_mark: true,
+            replay_voice: false,
+            voice_tail: true,
+            cam_orbit: false,
+            kill_flash: false,
+            flash_color: "pink".into(),
+            hs_zoom: false,
+            rtx: false,
+            ultra: false,
+            potato: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Pad {
+    pub before: f64,
+    pub after: f64,
+}
+impl Default for Pad {
+    fn default() -> Self {
+        Pad { before: 1.5, after: 2.0 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Viewmodel {
+    pub fov: f64,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub bob: bool,
+}
+impl Default for Viewmodel {
+    fn default() -> Self {
+        Viewmodel { fov: 68.0, x: 2.5, y: 0.0, z: -1.5, bob: false }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Merge {
+    pub on: bool,
+    pub keep: bool,
+}
+impl Default for Merge {
+    fn default() -> Self {
+        Merge { on: true, keep: false }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ClipSettings {
+    pub fx: Fx,
+    /// none | all | team | enemy
+    pub voice: String,
+    pub fps: u32,
+    pub blur: bool,
+    pub blur_samples: u32,
+    pub blur_short: bool,
+    pub fov: u32,
+    pub aspect: String,
+    pub stretch: bool,
+    pub res_id: String,
+    pub trim: bool,
+    pub pad: Pad,
+    pub vm: Viewmodel,
+    pub use_gpu: bool,
+        pub merge: Merge,
+    pub cut_gaps: bool,
+    pub tail_secs: u32,
+}
+
+impl Default for ClipSettings {
+    fn default() -> Self {
+        ClipSettings {
+            fx: Fx::default(),
+            voice: "none".into(),
+            fps: 120,
+            blur: true,
+            blur_samples: 3,
+            blur_short: false,
+            fov: 90,
+            aspect: "16:9".into(),
+            stretch: true,
+            res_id: "1920x1080".into(),
+            trim: true,
+            pad: Pad::default(),
+            vm: Viewmodel::default(),
+            use_gpu: true,
+            merge: Merge::default(),
+            cut_gaps: true,
+            tail_secs: 4,
+        }
+    }
+}
+
+/// Resolution presets: id → (Mbit/s for the size estimate, crf)
+pub fn bitrate(res_id: &str) -> (u32, u32) {
+    match res_id {
+        "1280x720" => (12, 20),
+        "1920x1080" => (20, 18),
+        "2560x1440" => (40, 16),
+        "3840x2160" => (80, 15),
+        "960x720" => (10, 20),
+        "1280x960" => (14, 18),
+        "1440x1080" => (16, 17),
+        "1600x1200" => (18, 17),
+        "1080x1080" => (16, 18),
+        "1080x1920" => (20, 18),
+        "720x1280" => (12, 20),
+        _ => (20, 18),
+    }
+}
+
+pub const BLUR_SAMPLES: [u32; 3] = [3, 6, 12];
+pub const MAX_REC_FPS: u32 = 960;
+pub const GAP: (u32, u32, u32) = (10, 3, 5);
+pub const TAIL_SECS: (u32, u32, u32) = (2, 12, 4);
+
+impl ClipSettings {
+    /// How many times more frames are recorded than end up in the video (rec_mult in render.rs)
+    pub fn rec_mult(&self) -> u32 {
+        let blur = if self.blur { 3.max(self.blur_samples.min(MAX_REC_FPS / self.fps.max(1))) } else { 1 };
+        blur.max(if self.fx.slowmo { 3 } else { 1 })
+    }
+    /// Resolution for the aspect ratio: the saved one, or the first match if it belongs to another aspect
+    pub fn res(&self) -> (&'static str, &'static str, &'static str, u32, u32) {
+        let r = crate::settings::RESOLUTIONS;
+        *r.iter().find(|x| x.1 == self.aspect && x.0 == self.res_id).or_else(|| r.iter().find(|x| x.1 == self.aspect)).unwrap_or(&r[1])
+    }
+}
+
+fn file() -> PathBuf {
+    crate::util::data_dir().join("clip.json")
+}
+
+pub fn load(video_default: &crate::settings::VideoDefault) -> ClipSettings {
+    if let Ok(raw) = fs::read(file()) {
+        if let Ok(c) = serde_json::from_slice(&raw) {
+            return c;
+        }
+    }
+    use crate::settings::legacy;
+    let mut c = ClipSettings { aspect: video_default.aspect.clone(), res_id: video_default.res_id.clone(), stretch: video_default.stretch, ..ClipSettings::default() };
+        // fields cf-clip doesn't have keep their defaults (video format comes from the default video settings)
+    if let Some(v) = legacy("cf-clip").and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
+        let mut base = serde_json::to_value(&c).unwrap_or_default();
+        if let (Some(b), Some(o)) = (base.as_object_mut(), v.as_object()) {
+            for (k, val) in o {
+                if k == "fx" {
+                    if let (Some(bf), Some(of)) = (b.get_mut("fx").and_then(|f| f.as_object_mut()), val.as_object()) {
+                        for (fk, fv) in of {
+                            bf.insert(fk.clone(), fv.clone());
+                        }
+                    }
+                } else {
+                    b.insert(k.clone(), val.clone());
+                }
+            }
+        }
+        if let Ok(parsed) = serde_json::from_value(base) {
+            c = parsed;
+        }
+    }
+    if let Some(m) = legacy("cf-merge").and_then(|s| serde_json::from_str(&s).ok()) {
+        c.merge = m;
+    }
+    if let Some(g) = legacy("cf-cut-gaps") {
+        c.cut_gaps = g != "0";
+    }
+    if let Some(t) = legacy("cf-tail-secs").and_then(|s| s.parse().ok()).filter(|t| (TAIL_SECS.0..=TAIL_SECS.1).contains(t)) {
+        c.tail_secs = t;
+    }
+    if !BLUR_SAMPLES.contains(&c.blur_samples) {
+        c.blur_samples = 3;
+    }
+    let _ = save(&c);
+    c
+}
+
+pub fn save(c: &ClipSettings) -> Result<(), String> {
+    let p = file();
+    if let Some(d) = p.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let json = serde_json::to_vec_pretty(c).map_err(|e| e.to_string())?;
+    let tmp = p.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_clip_parses() {
+        let raw = r#"{"fx":{"slowmo":false,"hud":"match","killFlash":true,"flashColor":"white"},"voice":"none","fps":240,"blur":true,"blurSamples":12,"aspect":"16:9","resId":"3840x2160","pad":{"before":1.5,"after":2},"useGpu":true}"#;
+        let c: ClipSettings = serde_json::from_str(raw).unwrap();
+        assert_eq!(c.fps, 240);
+        assert_eq!(c.fx.hud, "match");
+        assert!(c.fx.kill_flash && c.fx.hide_demo_ui);
+        assert_eq!(c.rec_mult(), 4); // 960/240
+        assert_eq!(c.res().2, "4K");
+    }
+}

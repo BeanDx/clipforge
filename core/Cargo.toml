@@ -1,0 +1,28 @@
+[package]
+name = "clipforge-core"
+version = "0.23.0"
+edition = "2024"
+
+# FragLight backend without UI: game data, match history, Steam
+# with Tauri ripped out: events go through a channel, commands are plain functions.
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = "3.5.0"
+# app updates: signed installers from GitHub releases
+base64 = "0.22"
+minisign-verify = "0.3"
+# reads the Tauri version's settings from WebView2 localStorage (leveldb)
+rusty-leveldb = "3"
+log = "0.4"
+# HUD and key overlay frames (hud.rs)
+tiny-skia = "0.11"
+ttf-parser = "0.25"
+flate2 = "1"
+ruzstd = "0.8"
+bzip2 = "0.6"
+# demo parsing and rewriting (skins); a copy of the Tauri one with string table fixes
+source2-demo = { path = "../vendor/source2-demo", default-features = false, features = ["cs2"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_UI_Shell", "Win32_Globalization"] }

@@ -1,11 +1,11 @@
-// Перед сборкой установщика собирает src-tauri/parser: свой node.exe, скрипты разбора демок
-// и demoparser2 с нативным модулем под Windows. Папка уходит в ресурсы программы (tauri.conf.json),
-// поэтому установленному clipforge не нужен ни Node.js на компьютере, ни исходники проекта.
+// Before building the installer, assembles res/parser: its own node.exe, the demo parsing scripts
+// and demoparser2 with its native Windows module. installer/release.cjs puts the folder next to the exe,
+// so an installed FragLight needs neither Node.js nor the project sources.
 const fs = require("fs");
 const path = require("path");
 
 const root = path.join(__dirname, "..");
-const out = path.join(root, "src-tauri", "parser");
+const out = path.join(root, "res", "parser");
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "scripts"), { recursive: true });

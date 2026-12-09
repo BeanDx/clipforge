@@ -1,30 +1,32 @@
 <div align="center">
 
-<img src="docs/banner.webp" alt="clipforge" width="100%">
+<img src="docs/banner.webp" alt="FragLight" width="100%">
 
-Turns CS2 demos into highlight clips. You open a demo, it finds your good rounds,<br>
-you look at them in 3D if you want, and CS2 records them through HLAE.
+### CS2 demos in, highlight clips out.
+**A native Windows app written in pure Rust. No browser inside, no Electron, no WebView. 0% CPU while idle.**
 
-[Download](https://github.com/BeanDx/clipforge/releases/latest) · English · [Русский](README.ru.md)
+[Download](https://github.com/BeanDx/FragLight/releases/latest) · English · [Русский](README.ru.md)
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0c1016?style=for-the-badge&logo=windows&logoColor=2ee6c0)](#requirements)
-[![Release](https://img.shields.io/github/v/release/BeanDx/clipforge?style=for-the-badge&color=8b7cff&labelColor=0c1016)](https://github.com/BeanDx/clipforge/releases/latest)
+[![Release](https://img.shields.io/github/v/release/BeanDx/FragLight?style=for-the-badge&color=8b7cff&labelColor=0c1016)](https://github.com/BeanDx/FragLight/releases/latest)
+[![Native](https://img.shields.io/badge/100%25-native%20Rust-0c1016?style=for-the-badge&logo=rust&logoColor=f74c00)](#native-for-real)
+[![GPU](https://img.shields.io/badge/drawn%20on-wgpu-0c1016?style=for-the-badge&logo=vulkan&logoColor=ac162c)](#native-for-real)
 [![License](https://img.shields.io/badge/license-MIT-0c1016?style=for-the-badge&logoColor=2ee6c0)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/BeanDx/clipforge?style=for-the-badge&color=f5c518&labelColor=0c1016)](https://github.com/BeanDx/clipforge/stargazers)
+[![Stars](https://img.shields.io/github/stars/BeanDx/FragLight?style=for-the-badge&color=f5c518&labelColor=0c1016)](https://github.com/BeanDx/FragLight/stargazers)
 
 </div>
 
 <br>
 
-<a href="docs/demo.mp4"><img src="docs/demo.webp" alt="clipforge: opening a FACEIT match, player card, whole match on the map, 3D preview, render, highlights" width="100%"></a>
+<p align="center"><img src="docs/screenshots/native-match3d-en.webp" alt="Whole match in 3D: real CS2 agents, your POV, the scoreboard on top" width="100%"></p>
 
-<p align="center"><sub>Recorded in the app itself, a few boring parts sped up. <a href="docs/demo.mp4">MP4 with sound</a></sub></p>
+<p align="center"><sub>A whole FACEIT match replayed in 3D inside the app. Map, agents and weapons come from your own CS2 install.</sub></p>
 
-Scrubbing through a demo for that one 4K and then cutting it by hand takes forever. With clipforge you open the demo, tick the moments, hit render and press F10 once CS2 has loaded it. When it's done the clips are in a folder with slow-mo, kill flashes and music already on them.
+Scrubbing through a demo for that one 4K and then cutting it by hand takes forever. With FragLight you open the demo, it finds your best rounds, you tick the moments, hit render and press F10 once CS2 has loaded it. When it's done the clips are in a folder with slow-mo, kill flashes and the HUD already on them.
 
 ## What comes out
 
-Both clips below are straight out of clipforge: no video editor, no manual cutting, one render button.
+Both clips are straight out of FragLight: no video editor, no manual cutting, one render button.
 
 <table>
   <tr>
@@ -33,162 +35,169 @@ Both clips below are straight out of clipforge: no video editor, no manual cutti
   </tr>
   <tr>
     <td align="center"><sub><b>5K on Dust2</b>, recorded by CS2 through HLAE: slow-mo, kill flashes, victim POV. <a href="site/media/ace-5k.mp4">MP4 with sound</a></sub></td>
-    <td align="center"><sub><b>Bodycam</b>, a round from a demo re-rendered in Unreal Engine 5. <a href="site/media/bodycam.mp4">MP4 with sound</a></sub></td>
+    <td align="center"><sub><b>Bodycam</b>, a round from a demo rebuilt in Unreal Engine 5. <a href="site/media/bodycam.mp4">MP4 with sound</a></sub></td>
   </tr>
 </table>
+
+## Native, for real
+
+In 0.23 I threw away the whole old interface (a web page inside a WebView) and rewrote every screen from scratch as a native app: Rust, [iced](https://iced.rs) and [wgpu](https://wgpu.rs). The window, the charts, the animations and the 3D preview are all drawn straight on your graphics card. No HTML, no JavaScript in the UI, no hidden browser.
+
+| | before (0.22, WebView) | now (0.23, native) |
+|---|---|---|
+| Processes | 8 | **1** |
+| Memory with the window open | ~190 MB | **~100–150 MB** |
+| CPU while idle | a little, all the time | **0%**: nothing moves, nothing is drawn |
+| How it's drawn | a browser engine | **wgpu**: Vulkan, DirectX 12, OpenGL, or the CPU if nothing else works |
+| 3D preview | three.js in the page | **own wgpu renderer** with reverse-Z depth and real CS2 agent models |
+
+What that gets you:
+
+- **It doesn't eat your game's frames.** When the window is idle it doesn't redraw at all, so you can keep it open while you play.
+- **Smooth everything**: tabs, cards, lists coming in one by one, dialogs sliding in, scrolling with a touch of inertia. Animations only run while something actually moves.
+- **One small installer, one process.** Updates install in place with one click.
+- **A choice of graphics backend** in Settings. If your driver doesn't like Vulkan (hi, some AMD cards), switch to DirectX 12. If the app can't start with your choice, it falls back by itself.
 
 ## What it can do
 
-### Finds the moments for you
+### 🎯 Finds the moments for you
 
-Every round of every player gets a score. Multi-kills count more when they're fast ("3K in 2.1 s"), clutches only count if you really were the last one alive, and there are extra points for wallbangs, kills through smoke, no-scopes, jump shots, knife and zeus kills, long shots and collaterals. Opening kills, eco rounds and the round that decided the match matter too.
+Every round of every player gets a score. Multi-kills count more when they're fast, clutches only count if you really were the last one alive, and there are extra points for wallbangs, kills through smoke, no-scopes, jump shots, knife and zeus kills, long shots and collaterals. Opening kills, eco rounds and the round that decided the match matter too.
 
-You get a list from Good to Legendary, sorted, with the best ones already ticked.
+The match dossier shows what the scoreboard doesn't: ADR, accuracy, counter-strafing, time to kill, opening duels, how far everyone ran, crosshair codes you can copy, chat and server settings. FACEIT demos get their own tab with levels and Elo (needs your own FACEIT API key).
 
-<p align="center"><img src="docs/screenshots/moments-en.webp" alt="Moments picked from a match" width="100%"></p>
+<p align="center"><img src="docs/screenshots/native-dossier-en.webp" alt="Demo: the steps bar, the demo file and the match dossier" width="100%"></p>
 
-### 3D preview
+### 🧊 3D preview and the whole match in 3D
 
-The **3D** button on a moment plays it inside the app before you start CS2. Map geometry, weapon models and killfeed icons are exported from your own CS2 install (clipforge itself doesn't ship any Valve files).
+The **3D** button on a moment plays it inside the app before you start CS2. Map geometry, weapons, agents and killfeed icons are exported from your own CS2 install (FragLight doesn't ship any Valve files).
 
-You can watch from the player's eyes with their real angles and the weapon they're holding, or switch to a free camera. **With orbit** plays the same `mirv_campath` that HLAE will get, so you know where the camera goes before recording anything. Shots, tracers and recoil are there for all ten players, and voice chat plays along on FACEIT and community demos.
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/preview3d-en.webp" alt="3D preview: player POV"></td>
-    <td width="50%"><img src="docs/screenshots/preview3d-free-en.webp" alt="3D preview: free camera with the orbit path"></td>
-  </tr>
-</table>
-
-### Whole match on the map
-
-This one is new in 0.18. It draws all your rounds on the map at the same time, so you can see where you actually walk every round, where you get your kills and where you keep dying. A round plays in 10, 20 or 40 seconds, you can show only T or CT side, only wins or losses, and switch between the real map and a hologram look.
-
-<p align="center"><img src="docs/screenshots/match-map-en.webp" alt="Whole match on the map on de_anubis" width="100%"></p>
-
-### Effects
-
-- Slow-mo around kills with smooth ramps (the audio goes through Rubber Band, so shots don't turn into mush)
-- Kill flash in pink, white or gold, zoom on headshots
-- Zoom and shake on the beat of your track
-- Night, fog, sunset or neon: a color grade plus actual fog and sky in the game
-- Damage numbers, a full match HUD built from the demo, or just the killfeed
-- Graphics as in game, Cinematic (ReShade with soft shadows, reflections and bloom), or Max quality, which records at 2× and scales down. For that one you need AMD VSR or NVIDIA DSR turned on once
-- If you ran across the whole map between two kills, the running gets cut out
-- Any resolution, stretched 4:3 (1440×1080 too), frame blending, GPU encoding on NVENC, AMF or Quick Sync
-
-<p align="center"><img src="docs/screenshots/studio-effects-en.webp" alt="Effects step" width="100%"></p>
-
-<details>
-<summary><b>Music, camera tricks, skins, edits</b></summary>
-<br>
-
-You can put your own track on a clip. Lyrics are pulled from LRCLIB with timings (or paste them and tap Space on each line), and they float in 3D inside the map like karaoke. The chorus is placed so it hits on your last kill.
-
-After the clip, each kill can be replayed from the eyes of the guy you killed. There's also an orbit around you after the last kill, and if the moment ended the round, the clip jumps to the next spawn so you hear your team react on voice.
-
-Skins: weapons, knife, gloves. It writes a modified copy of the demo and records from that, your inventory and game files aren't touched.
-
-Besides clips there's an **Edit** mode with two presets, Night Edit and Cinematic, where every kill lands on a beat. Moments can come from several demos and still go into one video in one CS2 run.
-
-</details>
-
-### Match stats, FACEIT, profile
-
-The dossier shows stuff the scoreboard doesn't: crosshair codes you can copy, accuracy, counter-strafing, time to kill, opening duels, how far everyone ran, chat and server settings. FACEIT demos get their own tab that looks like the faceit.com scoreboard (overview, entries, clutches, grenades), you need your own FACEIT API key for it.
-
-There's a 1080×1920 player card for stories or Discord, a profile with Steam and FACEIT stats and achievements, friends and a compare view. And an experimental thing for MM and Premier that shows both teams with ratings and possible smurfs while you're in a match. It reads SteamIDs from CS2 memory, so it's off by default and you turn it on at your own risk.
+- **Real CS2 agents**: T and CT models that run, crouch and crouch-walk, with the weapon in their hands and a team ring under their feet.
+- **Player POV** with real angles and the weapon they're holding, or a **free camera** to fly around.
+- Shots, tracers, grenade throws with their trails and smokes.
+- Voice chat from the demo plays along: everyone, teammates, enemies or off.
+- **Whole match in 3D**: every round of the match, follow any player (click their avatar or hold **Tab** for the scoreboard), health on screen, Steam avatars, the next round starts by itself, and when your player dies the camera jumps to a living teammate.
 
 <table>
   <tr>
-    <td width="38%"><img src="docs/screenshots/card-en.webp" alt="Player card"></td>
-    <td width="62%"><img src="docs/screenshots/demo-en.webp" alt="Match dossier"></td>
+    <td width="50%"><img src="docs/screenshots/native-moment3d-en.webp" alt="3D preview: player POV with the weapon in hand"></td>
+    <td width="50%"><img src="docs/screenshots/native-moment3d-free-en.webp" alt="3D preview: free camera over Anubis"></td>
   </tr>
 </table>
 
-### Other stuff
+### 🎬 Clip studio
 
-A gallery with all your finished clips and a player, a before/after slider (raw demo vs final clip), a hint over CS2 that tells you when to press F10 and doesn't end up in the video, a notification when it's done. On first launch a wizard finds CS2 and HLAE and records a 5 second test. Updates install themselves.
+Seven steps from moments to the finished video: **Moments → Video → Effects → Camera → Sound → Skins → Render**.
 
-Two looks, Lumen (sidebar, clips step by step) and the older Tactical one. English and Russian.
+- Slow-mo around kills, kill flash in pink, white or gold, headshot zoom, damage numbers, x-ray outlines
+- The game HUD as in the demo, killfeed only, **as in game** (the real CS2 HUD from the player's eyes via an HLAE hook) or the FragLight HUD built from the demo
+- WASD, mouse and speed on screen, so counter-strafing shows
+- Graphics as in game, **Cinematic** (ReShade: shadows, bounce light, reflections, film color), **Max quality** (records at 2× and scales down) or **Potato** for meme clips
+- Victim POV replay after the clip, the next spawn with the team's reaction on voice
+- Several highlights back to back in one video, even from different demos, in one CS2 run
+- Any resolution, stretched 4:3, frame blending with a 180° shutter, GPU encoding on NVENC, AMF or Quick Sync
+- Skins: weapons, knife, gloves. It writes a modified copy of the demo and records from that, your inventory and game files aren't touched
 
-And there's a chicken at the bottom of the window. You can pet it and throw it around, it puts on headphones during render and points at the Next button in Lumen. If it annoys you, it can be turned off.
+<p align="center"><img src="docs/screenshots/native-effects-en.webp" alt="Effects step" width="100%"></p>
+
+### 📹 Bodycam
+
+A demo moment as body-worn camera footage: 120° fisheye, walking shake, in-game hands and weapons, tracers, volumetric smoke and a timestamp in the corner. Not a CS2 recording but a full rebuild of the scene in **Unreal Engine 5** with Lumen lighting. Dust2 and Mirage for now.
+
+<p align="center"><img src="docs/screenshots/native-bodycam-en.webp" alt="Bodycam tab: what it needs and the maps" width="100%"></p>
+
+### 🏠 Home, profile, highlights
+
+- **Home** follows your CS2 live (Game State Integration): hours, matches, K/D and headshots this week, playtime by day, a session summary when you close the game, and your FACEIT and Valve match history with demos you can open in one click.
+- **Profile**: Steam and FACEIT stats, Elo ring, form over the last 30 matches, FACEIT seasons, maps, records, friends and a side-by-side compare.
+- **Highlights**: every finished clip with thumbnails, grouped by day, filters by 2K/3K/4K/ACE, search and a viewer.
+- A 1080×1920 **player card** for stories or Discord.
+- An experimental thing for MM and Premier that shows both teams while you're in a match. It reads SteamIDs from CS2 memory, so it's off by default and you turn it on at your own risk.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/gallery-en.webp" alt="Highlights gallery"></td>
-    <td width="50%"><img src="docs/screenshots/overlay-en.webp" alt="In-game hint and notification"></td>
+    <td width="50%"><img src="docs/screenshots/native-home-en.webp" alt="Home"></td>
+    <td width="50%"><img src="docs/screenshots/native-profile-en.webp" alt="Profile"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/steps-en.webp" alt="Lumen: the render step with the chicken"></td>
-    <td width="50%"><img src="docs/screenshots/themes-en.webp" alt="Tactical and Lumen looks"></td>
+    <td width="50%"><img src="docs/screenshots/native-highlights-en.webp" alt="Highlights"></td>
+    <td width="50%"><img src="docs/screenshots/native-wizard-en.webp" alt="Setup wizard"></td>
   </tr>
 </table>
+
+### 🧭 Setup in a minute
+
+On the first start a short wizard finds CS2 in any Steam library, downloads HLAE and ffmpeg itself, checks the highlights folder and free space, helps you pick the recording key and records a **5-second test clip**. While recording, a small hint over CS2 tells you when to press the key (it doesn't end up in the video), and a notification pops up when the clips are ready.
+
+English and Russian.
 
 ## How it works
 
 ```
  .dem ──► demoparser2 ──► moments + stats ──► you pick the clips
                                                     │
-     3D preview? ──► map + weapons from your CS2 ◄──┤
+ 3D preview? ──► map, agents, weapons from your CS2 ◄┤  (wgpu, inside the app)
                                                     │
-        skins? ──► source2-demo rewrites a copy ◄───┘
+        skins? ──► source2-demo rewrites a copy ◄───┤
                                                     │
  CS2 + HLAE plays the demo, you press F10 ──► raw frames + audio
                                                     │
- ffmpeg: blend, slow-mo, HUD, lyrics, flash, zoom, music ──► .mp4
+ ffmpeg: blend, slow-mo, HUD, flash, zoom, encode ──► .mp4
 ```
 
-demoparser2 reads kills, damage, positions and rounds out of the demo. For the 3D views, Source 2 Viewer exports the map and weapons from your CS2 once and caches them, three.js draws them. If you changed skins, source2-demo rewrites a copy of the demo. Then CS2 starts through HLAE, HLAE records frames straight from the engine when you press F10, and ffmpeg builds the final clip.
+demoparser2 reads kills, damage, positions and rounds out of the demo. For 3D, Source 2 Viewer exports the map, agents and weapons from your CS2 once and caches them; FragLight draws them with its own wgpu renderer. If you changed skins, source2-demo rewrites a copy of the demo. Then CS2 starts through HLAE, HLAE records frames straight from the engine when you press F10, and ffmpeg builds the final clip.
 
 ## Requirements
 
 - Windows 10 or 11
 - [Counter-Strike 2](https://store.steampowered.com/app/730) from Steam
-- [HLAE](https://www.advancedfx.org). clipforge uses its ffmpeg, so you don't need to install one
+- That's it. HLAE and ffmpeg are downloaded by the setup wizard if you don't have them
 
-ReShade (~10 MB) and Source 2 Viewer CLI (~53 MB) get downloaded the first time you use the features that need them.
-
-To build it yourself you also need [Node.js](https://nodejs.org) 18+, [Rust](https://rustup.rs) stable with the Visual Studio C++ build tools, and WebView2 (Windows 10/11 already has it).
+ReShade (~10 MB) and Source 2 Viewer CLI (~53 MB) get downloaded the first time you use the features that need them. Bodycam needs Unreal Engine 5.8 and a decent GPU.
 
 ## Getting started
 
-Grab `clipforge_x.y.z_x64-setup.exe` from [Releases](https://github.com/BeanDx/clipforge/releases) and run it. Node.js for demo parsing is bundled, and it updates itself after that.
+Grab `FragLight_x.y.z_x64-setup.exe` from [Releases](https://github.com/BeanDx/FragLight/releases) and run it. If you already have FragLight 0.11 or newer, it updates by itself and keeps all your settings, demos and history.
 
-From source:
-
-```bash
-git clone https://github.com/BeanDx/clipforge.git
-cd clipforge
-npm install
-npx tauri dev
-```
-
-`npx tauri build` makes an installer in `src-tauri/target/release/bundle/`.
-
-First time:
-1. Go through the setup wizard (it's also in Settings later).
-2. Drop a `.dem` on the Demo tab, or press **Open** next to a match on Home.
+1. Go through the setup wizard (it's in Settings later too).
+2. Drop a `.dem` on the window, or press **open** next to a match on Home.
 3. Pick a player, tick the moments, go through the steps. **3D** on a moment if you want to check it first.
 4. **Start render**, wait until the demo loads in CS2, press **F10**.
-5. You can alt-tab away while it records. You'll get a notification, and the clips will be in Highlights.
+5. Alt-tab away while it records. You'll get a notification, and the clips will be in Highlights.
+
+### From source
+
+You need [Rust](https://rustup.rs) stable with the Visual Studio C++ build tools, and [Node.js](https://nodejs.org) 18+ for the demo parser scripts.
+
+```bash
+git clone https://github.com/BeanDx/FragLight.git
+cd FragLight
+npm install
+cargo run --release
+```
+
+`npm run parser` assembles the bundled Node.js parser, then `npm run release` builds the signed installer.
+
+The old Tauri + React version lives in the [`tauri-legacy`](https://github.com/BeanDx/FragLight/tree/tauri-legacy) branch.
 
 ## FAQ
 
 <details>
 <summary><b>Can I get VAC banned for this?</b></summary>
 <br>
-CS2 is started through HLAE with <code>-insecure</code>, so VAC is off for that session and you can't join secured servers with it anyway. clipforge only plays demos on your PC and closes the game when it's done. Before matchmaking just start CS2 normally.
+CS2 is started through HLAE with <code>-insecure</code>, so VAC is off for that session and you can't join secured servers with it anyway. FragLight only plays demos on your PC and closes the game when it's done. Before matchmaking just start CS2 normally.
 </details>
 
 <details>
 <summary><b>Does it lower my FPS if I keep it open while playing?</b></summary>
 <br>
-Not really. Same spot on the map, CS2's FPS counter, clipforge closed on the left and open on the right:
-<br><br>
-<img src="docs/screenshots/fps-en.webp" alt="FPS without and with clipforge open" width="100%">
+No. When nothing in the window moves, it isn't redrawn at all: 0% CPU and no GPU work. It wakes up only when you look at it or when a match event comes in.
+</details>
+
+<details>
+<summary><b>The window flickers or goes black</b></summary>
 <br>
-1005 vs 977 average, about 3%, which is normal run-to-run noise. While the game is focused clipforge pauses its animations, sits at about 0% CPU and ~270 MB of RAM.
+Some drivers don't get along with Vulkan. Open <b>Settings → Graphics</b>, pick <b>DirectX 12</b> and restart. OpenGL and the CPU are there as a last resort.
 </details>
 
 <details>
@@ -219,32 +228,32 @@ CS2 demos from FACEIT, Valve matchmaking and Premier, and SourceTV demos from co
 
 | | |
 |---|---|
-| [Tauri 2](https://tauri.app) | desktop shell, Rust backend |
-| [React 19](https://react.dev) + [Vite](https://vite.dev) | UI |
+| [Rust](https://www.rust-lang.org) | the whole app |
+| [iced](https://iced.rs) | native UI |
+| [wgpu](https://wgpu.rs) | drawing the window and the 3D preview on Vulkan, DirectX 12 or OpenGL |
 | [demoparser2](https://github.com/LaihoE/demoparser) | reading CS2 demos |
-| [source2-demo](https://crates.io/crates/source2-demo) | rewriting demos for skins (patched copy in `src-tauri/vendor`) |
-| [HLAE](https://github.com/advancedfx/advancedfx) | recording, camera paths, sky and colors |
+| [source2-demo](https://crates.io/crates/source2-demo) | rewriting demos for skins |
+| [HLAE](https://github.com/advancedfx/advancedfx) | recording, camera paths, the in-game HUD |
 | [ffmpeg](https://ffmpeg.org) | putting the video together |
-| [three.js](https://threejs.org) | 3D preview and the match map |
-| [Source 2 Viewer](https://github.com/ValveResourceFormat/ValveResourceFormat) | exporting maps, weapons and icons from your CS2 |
+| [Source 2 Viewer](https://github.com/ValveResourceFormat/ValveResourceFormat) | exporting maps, agents, weapons and icons from your CS2 |
+| [Unreal Engine 5](https://www.unrealengine.com) | Bodycam |
 | [ReShade](https://reshade.me) | Cinematic and Max quality |
-| [LRCLIB](https://lrclib.net) | lyrics with timings |
 | [CSGO-API](https://github.com/ByMykel/CSGO-API) | skin list and images |
-| [FACEIT Data API](https://developers.faceit.com) | levels and the FACEIT tab |
+| [FACEIT Data API](https://developers.faceit.com) | levels, Elo and the FACEIT tab |
 
 ## Roadmap
 
 - [x] Installer and auto-updates
 - [x] Setup wizard
 - [x] One video from several demos
-- [x] 3D preview
-- [x] Whole match on the map
-- [x] Achievements
-- [ ] Hands and skins in the 3D preview
+- [x] 3D preview and the whole match in 3D
+- [x] Bodycam in Unreal Engine 5
+- [x] Native rewrite: Rust + iced + wgpu
+- [ ] Music in clips (back soon, on the beat)
 - [ ] Kill tags in the video (WALLBANG, 1v3 CLUTCH)
 - [ ] Trim and export presets for TikTok and Discord
 
-Found a bug or want something added? Open an [issue](https://github.com/BeanDx/clipforge/issues).
+I make FragLight on my own. Found a bug or want something added? Open an [issue](https://github.com/BeanDx/FragLight/issues).
 
 ## License
 
