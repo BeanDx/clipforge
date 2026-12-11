@@ -165,7 +165,8 @@ impl App {
         match kind {
             Kind::Weapon(d) => ch.weapons.get(&d.to_string()).copied(),
             Kind::Knife => ch.knife,
-            Kind::Gloves => ch.gloves,
+            // a glove skin for another model doesn't count as chosen
+            Kind::Gloves => ch.gloves.filter(|g| self.sk_scan().and_then(|s| s.gloves.as_ref()).is_some_and(|i| i.def == g.def)),
         }
     }
 
@@ -236,12 +237,10 @@ impl App {
                 let base = match kind {
                     Kind::Weapon(d) => d,
                     Kind::Knife => self.knife_item().map_or(cat.knives.first().copied().unwrap_or(500), |k| k.def),
-                    // default gloves (index 0) aren't a model to pick: start from the first real one
-                    Kind::Gloves => self.sk_scan().and_then(|s| s.gloves.as_ref()).map(|g| g.def).filter(|d| *d != 0).or(cat.gloves.first().copied()).unwrap_or(0),
+                    Kind::Gloves => self.sk_scan().and_then(|s| s.gloves.as_ref()).map_or(0, |g| g.def),
                 };
                 let defs = match kind {
                     Kind::Knife => std::iter::once(base).chain(cat.knives.iter().copied().filter(|d| *d != base)).collect(),
-                    Kind::Gloves => std::iter::once(base).chain(cat.gloves.iter().copied().filter(|d| *d != base)).collect(),
                     _ => vec![base],
                 };
                 let seed = cur.or(orig).map_or(1, |c| c.seed);
@@ -452,7 +451,7 @@ impl App {
                     Some(nm) => t!("Gloves · {nm}", nm),
                     None => t!("Gloves").into(),
                 };
-                let off = g.is_none().then_some(t!("The player isn't seen in these clips"));
+                let off = g.is_none_or(|g| g.finish.is_none()).then_some(t!("Default gloves: the demo has no skin data, so they can't be replaced"));
                 body = body.push(self.item_row(n, cat, label, Kind::Gloves, off, None));
             }
         }

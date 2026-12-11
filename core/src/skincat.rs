@@ -11,7 +11,6 @@ use std::time::{Duration, SystemTime};
 
 const CATALOG_URL: &str = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json";
 const KNIFE_CAT: &str = "sfui_invpanel_filter_melee";
-const GLOVES_CAT: &str = "sfui_invpanel_filter_gloves";
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 #[derive(Debug, Clone)]
@@ -34,8 +33,6 @@ pub struct Catalog {
     pub names: HashMap<u16, String>,
     /// knife models in catalog order
     pub knives: Vec<u16>,
-    /// glove models in catalog order
-    pub gloves: Vec<u16>,
 }
 
 impl Catalog {
@@ -87,9 +84,6 @@ fn parse(raw: &[u8]) -> Result<Catalog, String> {
         let cat = s["category"]["id"].as_str().unwrap_or_default();
         if cat == KNIFE_CAT && !c.knives.contains(&def) {
             c.knives.push(def);
-        }
-        if cat == GLOVES_CAT && !c.gloves.contains(&def) {
-            c.gloves.push(def);
         }
     }
     Ok(c)
