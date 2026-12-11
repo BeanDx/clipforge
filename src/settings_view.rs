@@ -42,6 +42,8 @@ pub enum SMsg {
     Measured(Box<Measured>),
     Gpu(&'static str),
     Restart,
+    /// renders by everyone (None: the counter service didn't answer)
+    Renders(Option<u64>),
 }
 
 impl App {
@@ -170,6 +172,12 @@ impl App {
                     }
                 }
             }
+            SMsg::Renders(n) => {
+                self.rc.online = Some(n.is_some());
+                if let Some(n) = n {
+                    self.rc.global = n;
+                }
+            }
             m @ (SMsg::Scrolled | SMsg::Go(_) | SMsg::Measured(_)) => return self.subnav_update(m),
         }
         Task::none()
@@ -209,6 +217,7 @@ impl App {
                 crate::equal::equal(vec![self.section(6, t!("before every render").into(), self.sys_body()), self.section(7, "FragLight".into(), self.about_body())], 18.0),
                 self.enter(0.14)
             ),
+            self.rise(self.section(8, if self.rc.online == Some(false) { t!("offline").into() } else { "abacus".into() }, self.counter_body()), self.enter(0.16)),
         ]
         .spacing(18)
         .max_width(1260);
@@ -365,6 +374,41 @@ impl App {
         c.push(self.chip_btn(H::Set(2), label, Msg::Settings(SMsg::SysCheck))).into()
     }
 
+    /// Renders by all FragLight users: the number rolls up from zero when the tab opens
+    fn counter_body(&self) -> Element<'_, Msg> {
+        let value = self.rc.global.max(self.rc.mine as u64);
+        let p = anim::progress(self.shown, self.now, 0.15, 1.0, anim::OUT);
+        let shown = (value as f64 * p as f64).round() as u64;
+        let digits = shown.to_string();
+        // thin spaces between thousands: 12 345
+        let mut grouped = String::new();
+        for (i, ch) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                grouped.push('\u{2009}');
+            }
+            grouped.push(ch);
+        }
+        column![
+            row![
+                column![
+                    text(t!("clips rendered")).font(MONO).size(12).color(col(DIM)),
+                    text(t!("by all FragLight users · yours {n}", n = self.rc.mine)).font(MONO).size(11.5).color(col(DIM)),
+                ]
+                .spacing(6)
+                .width(Length::Fill),
+                text(grouped).font(MONO_B).size(40).color(col(ACC)),
+            ]
+            .spacing(16)
+            .align_y(iced::Alignment::Center),
+            text(t!("Just for fun: after every finished render FragLight sends one empty request to abacus.jasoncameron.dev, with no file name and nothing from the demo."))
+                .font(MONO)
+                .size(11)
+                .color(col(DIM)),
+        ]
+        .spacing(12)
+        .into()
+    }
+
     fn about_body(&self) -> Element<'_, Msg> {
         column![
             fact(t!("version").into(), t!("{v} · native UI", v = env!("CARGO_PKG_VERSION"))),
@@ -485,12 +529,26 @@ fn fact<'a>(k: String, v: String) -> Element<'a, Msg> {
     .into()
 }
 
+/// The render counter card: renders by everyone (last known) and on this PC
+pub struct RenderCount {
+    pub global: u64,
+    pub mine: u32,
+    /// None while asking, false when the counter service didn't answer
+    pub online: Option<bool>,
+}
+
+impl Default for RenderCount {
+    fn default() -> Self {
+        Self { global: clipforge_core::badges::global_renders_cached(), mine: clipforge_core::badges::render_count(), online: None }
+    }
+}
+
 // ---------- section menu ----------
 // Under the Settings tab in the sidebar: one item per card. A click scrolls smoothly to the card and
 // flashes its border; while scrolling, the track fills up to the current section and the passed ones get a dot.
 
-pub(crate) const SECTIONS: [&str; 8] = ["Paths", "Default video", "Recording hotkey", "FACEIT", "Language", "Graphics", "System check", "About"];
-const SEC_IDS: [&str; 8] = ["set-sec-0", "set-sec-1", "set-sec-2", "set-sec-3", "set-sec-4", "set-sec-5", "set-sec-6", "set-sec-7"];
+pub(crate) const SECTIONS: [&str; 9] = ["Paths", "Default video", "Recording hotkey", "FACEIT", "Language", "Graphics", "System check", "About", "Counter"];
+const SEC_IDS: [&str; 9] = ["set-sec-0", "set-sec-1", "set-sec-2", "set-sec-3", "set-sec-4", "set-sec-5", "set-sec-6", "set-sec-7", "set-sec-8"];
 const ITEM_H: f32 = 30.0;
 const ITEM_GAP: f32 = 1.0;
 const NAV_PAD: f32 = 4.0;
@@ -507,7 +565,7 @@ pub(crate) struct SubNav {
     on: usize,
     /// section number as a fraction: 2.4 is between the second and third
     fill: Tween,
-    dots: [Tween; 8],
+    dots: [Tween; 9],
     scroll: Option<Tween>,
     /// the last offset this menu scrolled to; anything else came from the user
     set_y: f32,
@@ -647,7 +705,9 @@ impl App {
     /// Settings tab opened: the menu starts from the first section
     pub(crate) fn subnav_reset(&mut self) -> Task<Msg> {
         self.sn = SubNav::default();
-        measure()
+        self.rc.mine = clipforge_core::badges::render_count();
+        let fetch = Task::perform(blocking(clipforge_core::badges::global_renders), |n| Msg::Settings(SMsg::Renders(n)));
+        Task::batch([measure(), fetch])
     }
 
     pub(crate) fn subnav_update(&mut self, m: SMsg) -> Task<Msg> {

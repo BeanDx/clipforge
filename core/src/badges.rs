@@ -96,6 +96,51 @@ pub fn render_count() -> u32 {
     load().renders
 }
 
+// Renders done by every copy of FragLight, just for fun. After each finished render one empty
+// request goes to the Abacus counter service: no file name, nothing from the demo. The last known
+// number is kept on disk, so something shows up offline too.
+const ABACUS: &str = "https://abacus.jasoncameron.dev";
+const ABACUS_KEY: &str = "clipforge-beandx/renders";
+
+fn global_cache() -> std::path::PathBuf {
+    crate::util::data_dir().join("renders_global.txt")
+}
+
+/// The last known number of renders by everyone (0 if never fetched)
+pub fn global_renders_cached() -> u64 {
+    std::fs::read_to_string(global_cache()).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Renders by everyone; None when the service didn't answer
+pub fn global_renders() -> Option<u64> {
+    abacus("get")
+}
+
+/// One more finished render: counts it and returns the new total
+pub fn global_renders_hit() -> Option<u64> {
+    abacus("hit")
+}
+
+fn abacus(op: &str) -> Option<u64> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(8)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut r = agent.get(&format!("{ABACUS}/{op}/{ABACUS_KEY}")).call().ok()?;
+    // no render at all yet: the key shows up with the first hit
+    if r.status() == 404 {
+        return Some(0);
+    }
+    if !r.status().is_success() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(&r.body_mut().read_to_string().ok()?).ok()?;
+    let n = v["value"].as_u64()?;
+    let _ = std::fs::write(global_cache(), n.to_string());
+    Some(n)
+}
+
 // --- rules ---
 
 pub struct Def {

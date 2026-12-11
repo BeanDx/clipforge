@@ -160,7 +160,10 @@ impl App {
                         REv::Ev(Ev::Progress(p)) => r.progress = p,
                         REv::Ev(Ev::Warning(w)) => r.warning = Some(w),
                         REv::Ev(Ev::Done(_)) => {
-                            std::thread::spawn(clipforge_core::badges::note_render);
+                            std::thread::spawn(|| {
+                                clipforge_core::badges::note_render();
+                                clipforge_core::badges::global_renders_hit();
+                            });
                             r.running = false;
                             r.progress = 100.0;
                             r.stage.clear();

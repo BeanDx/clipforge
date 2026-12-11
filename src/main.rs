@@ -269,6 +269,7 @@ struct App {
     /// the backend this window started with (Settings → Graphics applies on restart)
     gpu_started: String,
     sn: settings_view::SubNav,
+    rc: settings_view::RenderCount,
     setup: setup_view::SetupUi,
     upd: update_view::UpUi,
     lobby: lobby::Lobby,
@@ -322,6 +323,7 @@ impl App {
             sys_busy: false,
             gpu_started: String::new(),
             sn: settings_view::SubNav::default(),
+            rc: settings_view::RenderCount::default(),
             setup: setup_view::SetupUi::default(),
             upd: update_view::UpUi::default(),
             lobby: lobby::Lobby::new(),
@@ -387,6 +389,8 @@ impl App {
             }),
             |r| Msg::Upd(update_view::UMsg::Checked(false, r)),
         );
+        // renders by all users for the Settings counter (it's also refreshed on every visit there)
+        let renders = Task::perform(blocking(clipforge_core::badges::global_renders), |n| Msg::Settings(settings_view::SMsg::Renders(n)));
         // CLIPFORGE_SNAP=<png>: save a window screenshot after CLIPFORGE_SNAP_WAIT seconds (default 6) and quit
         let snap = match std::env::var("CLIPFORGE_SNAP") {
             Ok(out) => {
@@ -403,7 +407,7 @@ impl App {
             }
             Err(_) => Task::none(),
         };
-        (app, Task::batch([boot, open, gpu, gallery, bc, flip, setup, upd, snap]))
+        (app, Task::batch([boot, open, gpu, gallery, bc, flip, setup, upd, renders, snap]))
     }
 
     fn hv(&self, h: H) -> f32 {
