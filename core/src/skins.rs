@@ -19,6 +19,23 @@ const ITEM_ATTRS: &str = "m_AttributeManager.m_Item.m_NetworkedDynamicAttributes
 const ITEM_DEF: &str = "m_AttributeManager.m_Item.m_iItemDefinitionIndex";
 const GLOVE_ATTRS: &str = "m_EconGloves.m_NetworkedDynamicAttributes.m_Attributes.";
 const GLOVE_DEF: &str = "m_EconGloves.m_iItemDefinitionIndex";
+// the client puts the gloves on again when this counter changes
+const GLOVES_CHANGED: &str = "m_nEconGlovesChanged";
+const MESH_MASK: &str = "CBodyComponent.m_skeletonInstance.m_modelState.m_MeshGroupMask";
+const BODYGROUP_0: &str = "CBodyComponent.m_skeletonInstance.m_modelState.m_nBodyGroupChoices.0000";
+const BODYGROUP_1: &str = "CBodyComponent.m_skeletonInstance.m_modelState.m_nBodyGroupChoices.0001";
+
+// Where an agent model keeps its gloves: a bodygroup with two meshes, the default gloves and
+// none (econ gloves are a separate model). Seen in demos: models with two bodygroups of meshes
+// have the gloves second (bodygroup 1, mask bits 2-3), models with one have them first
+// (bodygroup 0, bits 0-1). Returns the bodygroup field and the mask bit of the default gloves.
+fn glove_bodygroup(mask: u64) -> (&'static str, u64) {
+    if mask & 0b1100 != 0 {
+        (BODYGROUP_1, 1 << 2)
+    } else {
+        (BODYGROUP_0, 1 << 0)
+    }
+}
 const ATTR_PAINT: u16 = 6;
 const ATTR_SEED: u16 = 7;
 const ATTR_WEAR: u16 = 8;
@@ -527,11 +544,13 @@ impl DemoRewriter for Painter {
         // value equal to the class baseline isn't sent at all (the T knife's index, model and
         // subclass match the CKnife baseline), so the swap adds those too. The replacements above
         // already ran: a knife whose index came in this update holds the new one, orig_def the old.
-    fn add_entity_fields(&mut self, _: &Context, _: EntityEvents, e: &Entity) -> Vec<(String, FieldValue)> {
+    fn add_entity_fields(&mut self, ctx: &Context, _: EntityEvents, e: &Entity) -> Vec<(String, FieldValue)> {
         let baseline = e.index() == 0 && e.handle() == 0;
         let class = e.class().name();
         let out = if baseline {
             Vec::new()
+        } else if class == "CCSPlayerPawn" {
+            self.glove_fields(ctx, e)
         } else if is_weapon(class) {
             self.weapon_fields(e)
         } else {
@@ -572,9 +591,43 @@ impl Painter {
         out
     }
 
+    // Gloves live on the pawn. Default gloves are an empty item (index 0, not initialized, ID 0):
+    // it becomes the picked gloves, and the change counter makes the client put them on.
+    // The agent model also has a gloves bodygroup: choice 1 hides the default gloves, and the
+    // client draws the econ gloves (first person too) only with it.
+    fn glove_fields(&mut self, ctx: &Context, e: &Entity) -> Vec<(String, FieldValue)> {
+        let Some(g) = self.plan.gloves else { return Vec::new() };
+        if !self.is_player_pawn(ctx, e) { return Vec::new(); }
+        let mut out = Vec::new();
+        if prop_u32(e, GLOVE_DEF) != Some(g.def as u32) {
+            out.push((GLOVE_DEF.to_string(), FieldValue::Unsigned16(g.def)));
+            out.push(("m_EconGloves.m_iEntityLevel".into(), FieldValue::Unsigned32(1)));
+            out.push(("m_EconGloves.m_bInitialized".into(), FieldValue::Boolean(true)));
+        }
+        let attrs = finish_fields(e, GLOVE_ATTRS, &g.finish);
+        if !out.is_empty() || !attrs.is_empty() { out.extend(self.econ_fields(e, "m_EconGloves.", true)); }
+        out.extend(attrs);
+        if !out.is_empty() {
+            let n = prop_u32(e, GLOVES_CHANGED).unwrap_or(0) as u8;
+            out.push((GLOVES_CHANGED.to_string(), FieldValue::Unsigned8(n.wrapping_add(1))));
+        }
+        // the server keeps sending the mesh mask with the default gloves (on every model change
+        // and whenever another bodygroup changes), so it's corrected on every update
+        if let Ok(FieldValue::Unsigned64(mask)) = e.get_property(MESH_MASK) {
+            let (mask, (bodygroup, default_mesh)) = (*mask, glove_bodygroup(*mask));
+            if mask & default_mesh != 0 {
+                out.push((MESH_MASK.to_string(), FieldValue::Unsigned64(mask & !default_mesh | default_mesh << 1)));
+            }
+            if prop_u32(e, bodygroup) == Some(0) {
+                out.push((bodygroup.to_string(), FieldValue::Signed32(1)));
+            }
+        }
+        out
+    }
+
     // An item with item ID 0 is a base item for the client: it draws the default look and
-    // ignores the paint attributes. Stock items get an ID, the player as owner and, for knives,
-    // the ★ quality, like skin plugins on community servers do.
+    // ignores the paint attributes. Stock items get an ID, the player as owner and, for knives
+    // and gloves, the ★ quality, like skin plugins on community servers do.
     fn econ_fields(&self, e: &Entity, item: &str, star: bool) -> Vec<(String, FieldValue)> {
         let id = (prop_u32(e, &format!("{item}m_iItemIDHigh")), prop_u32(e, &format!("{item}m_iItemIDLow")));
         if !matches!(id, (Some(0) | None, Some(0) | None)) { return Vec::new(); }
@@ -689,4 +742,65 @@ mod tests {
         let k = std::mem::take(&mut *k.borrow_mut());
         (k.knives, k.models, k.ids)
     }
+
+    #[derive(Default)]
+    struct GloveCheck {
+        // (index, finish, item ID low, initialized, mesh mask, gloves bodygroup) of the player's gloves
+        seen: Vec<(u16, Option<Finish>, u32, bool, u64, u32)>,
+    }
+    impl Observer for GloveCheck {
+        fn interests(&self) -> Interests {
+            Interests::TICK_END | Interests::ENTITY_STATE
+        }
+        fn on_tick_end(&mut self, ctx: &Context) -> ObserverResult {
+            if ctx.tick() % 512 != 0 { return Ok(()); }
+            let Some(pi) = pawn_index(ctx, PLAYER) else { return Ok(()) };
+            let Ok(p) = ctx.entities().get_by_index(pi as usize) else { return Ok(()) };
+            let init = matches!(p.get_property("m_EconGloves.m_bInitialized"), Ok(FieldValue::Boolean(true)));
+            let mask = match p.get_property(MESH_MASK) { Ok(FieldValue::Unsigned64(m)) => *m, _ => 0 };
+            self.seen.push((
+                prop_u32(p, GLOVE_DEF).unwrap_or(0) as u16,
+                read_finish(p, GLOVE_ATTRS),
+                prop_u32(p, "m_EconGloves.m_iItemIDLow").unwrap_or(0),
+                init,
+                mask,
+                prop_u32(p, glove_bodygroup(mask).0).unwrap_or(0),
+            ));
+            Ok(())
+        }
+    }
+
+    // The player wears default gloves (an empty item): after the rewrite they are Sport Gloves
+    // with a finish, a real item ID and the bodygroup that hides the default gloves.
+    #[test]
+    fn stock_gloves_get_skin() {
+        if !std::path::Path::new(DEMO).exists() {
+            eprintln!("skipped: no test demo at {DEMO}");
+            return;
+        }
+        let out = std::env::temp_dir().join("fraglight_gloves_test.dem");
+        let out_s = out.to_string_lossy().to_string();
+        let finish = Finish { paint: 10048, seed: 1, wear: 0.1 };
+        let plan = Plan { gloves: Some(GlovesPlan { def: 5030, finish }), ..Default::default() };
+        rewrite_skins(DEMO.into(), out_s.clone(), PLAYER.to_string(), vec![(0, u32::MAX)], plan).unwrap();
+        let seen = big_stack(move || {
+            let mut parser = Parser::from_reader(BufReader::new(File::open(&out_s).unwrap())).unwrap();
+            let g = parser.register_observer::<GloveCheck>();
+            parser.run_to_end().unwrap();
+            let seen = std::mem::take(&mut g.borrow_mut().seen);
+            Ok(seen)
+        })
+        .unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert!(!seen.is_empty());
+        for (def, f, id, init, mask, bodygroup) in seen {
+            assert_eq!(def, 5030);
+            let f = f.expect("gloves have no finish after the rewrite");
+            assert_eq!((f.paint, f.seed), (10048, 1));
+            assert!(id != 0 && init);
+            assert_eq!(mask & glove_bodygroup(mask).1, 0, "default gloves mesh still on: mask {mask}");
+            assert_eq!(bodygroup, 1, "mask {mask}");
+        }
+    }
+
 }
