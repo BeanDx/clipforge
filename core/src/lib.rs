@@ -32,6 +32,7 @@ pub mod update;
 pub mod shots;
 pub mod skincat;
 pub mod skins;
+mod skins_legacy;
 pub mod steam;
 pub mod steam_web;
 pub mod system;

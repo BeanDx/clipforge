@@ -170,6 +170,23 @@ pub trait DemoRewriter {
         None
     }
 
+    /// Fields to add to an entity update that the original update does not carry
+    /// (for example new elements of a networked vector), by full field name.
+    ///
+    /// Called after [`Self::replace_entity_field`] for every field of the update,
+    /// with the entity state already holding the update's values. A name that is
+    /// already in the update replaces its value. The writer re-encodes the whole
+    /// field path list of that entity. Requires [`RewriteInterests::ENTITY_FIELDS`]
+    /// and only works for tracked entities.
+    fn add_entity_fields(
+        &mut self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+    ) -> Vec<(String, FieldValue)> {
+        Vec::new()
+    }
+
     /// Decides whether an entity should enter the decoded field rewrite path.
     ///
     /// Requires [`RewriteInterests::ENTITY_FIELDS`] to be set. If any
@@ -297,6 +314,15 @@ where
     ) -> Option<FieldValue> {
         self.borrow_mut()
             .replace_entity_field(ctx, event, entity, field_name, value)
+    }
+
+    fn add_entity_fields(
+        &mut self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+    ) -> Vec<(String, FieldValue)> {
+        self.borrow_mut().add_entity_fields(ctx, event, entity)
     }
 
     fn should_rewrite_entity(

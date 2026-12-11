@@ -1,4 +1,5 @@
 use crate::reader::{BitsReader, SliceReader};
+use crate::stream::bits::BitsWriter;
 use crate::stream::field_path::{FieldOp, FIELD_OPS};
 use bitter::BitReader;
 use std::cmp::Ordering;
@@ -12,13 +13,18 @@ const DECODE_TABLE_LEN: usize = 1 << DECODE_TABLE_BITS;
 pub(crate) struct FieldPathCodec {
     tree: Rc<FieldPathTree>,
     decode_table: Rc<[Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN]>,
+    // Huffman code of every op (bits in read order, LSB first) and its length
+    encode_table: Rc<[(u32, u8); FIELD_OPS.len()]>,
 }
 
 impl Default for FieldPathCodec {
     fn default() -> Self {
         let tree = Rc::new(FieldPathTree::default());
+        let mut encode_table = [(0, 0); FIELD_OPS.len()];
+        tree.fill_encode_table(&mut encode_table, 0, 0);
         Self {
             decode_table: Rc::new(tree.decode_table()),
+            encode_table: Rc::new(encode_table),
             tree,
         }
     }
@@ -47,6 +53,15 @@ impl FieldPathCodec {
                 return FIELD_OPS[*value as usize].0;
             }
         }
+    }
+}
+
+impl FieldPathCodec {
+    /// Writes the Huffman code of a field path op.
+    pub(crate) fn write_op(&self, writer: &mut impl BitsWriter, op: FieldOp) -> std::io::Result<()> {
+        let index = FIELD_OPS.iter().position(|(o, _)| *o == op).unwrap();
+        let (code, len) = self.encode_table[index];
+        writer.write_bits(len as u32, code as u64)
     }
 }
 
@@ -119,6 +134,15 @@ impl FieldPathTree {
         match self {
             FieldPathTree::Node { right, .. } => right,
             FieldPathTree::Leaf { .. } => unreachable!(),
+        }
+    }
+    fn fill_encode_table(&self, table: &mut [(u32, u8); FIELD_OPS.len()], code: u32, bit_len: u8) {
+        match self {
+            FieldPathTree::Leaf { value, .. } => table[*value as usize] = (code, bit_len),
+            FieldPathTree::Node { left, right, .. } => {
+                left.fill_encode_table(table, code, bit_len + 1);
+                right.fill_encode_table(table, code | (1 << bit_len), bit_len + 1);
+            }
         }
     }
     fn decode_table(&self) -> [Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN] {

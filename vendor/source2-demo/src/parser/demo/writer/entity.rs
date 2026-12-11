@@ -1,11 +1,13 @@
-use crate::entity::field::{Decode, Encode, FieldPath, FieldState, Serializer, Skip};
+use crate::entity::field::{Decode, Encode, FieldPath, FieldState, FieldValue, Serializer, Skip};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{DecodedEntityField, DemoWriter, FieldReplacement};
+use crate::parser::demo::writer::{
+    BlockValue, DecodedEntityField, DemoWriter, FieldBlock, FieldReplacement, ReplacementKind,
+};
 use crate::proto::{CSvcMsgPacketEntities, Message};
 use crate::reader::{BitsReader, FieldPathCodec, MessageReader, SliceReader};
 use crate::stream::copy::{bit_position, copy_original_bits};
-use crate::stream::field_path::FieldOp;
+use crate::stream::field_path::{write_field_path, FieldOp};
 use crate::writer::{BitsWriter, BitstreamWriter};
 use std::io::{Seek, Write};
 
@@ -82,10 +84,33 @@ where
                 replacement.value_start - copy_start,
                 &mut writer,
             )?;
-            replacement
-                .serializer
-                .get_decoder(&replacement.fp)
-                .encode(&mut writer, &replacement.value)?;
+            match &replacement.kind {
+                ReplacementKind::Value {
+                    serializer,
+                    fp,
+                    value,
+                } => serializer.get_decoder(fp).encode(&mut writer, value)?,
+                ReplacementKind::Fields(block) => {
+                    let codec = &self.entity_rewrite.field_path_codec;
+                    let mut prev = FieldPath::default();
+                    for fp in &block.paths {
+                        write_field_path(codec, &mut writer, &prev, fp)?;
+                        prev = *fp;
+                    }
+                    codec.write_op(&mut writer, FieldOp::FieldPathEncodeFinish)?;
+                    for (fp, value) in block.paths.iter().zip(&block.values) {
+                        match value {
+                            BlockValue::Original(start, end) => {
+                                copy_original_bits(entity_data, *start, end - start, &mut writer)?
+                            }
+                            BlockValue::New(value) => block
+                                .serializer
+                                .get_decoder(fp)
+                                .encode(&mut writer, value)?,
+                        }
+                    }
+                }
+            }
             copy_start = replacement.value_end;
         }
         self.entity_rewrite.replacements = replacements;
@@ -220,6 +245,7 @@ where
     ) -> Result<(), ParserError> {
         self.entity_rewrite.rewrite_paths.clear();
         let mut fp = FieldPath::default();
+        let paths_start = bit_position(reader);
 
         loop {
             reader.refill();
@@ -252,11 +278,13 @@ where
                 if let Some(next_value) = self.replace_entity_field(event, entity, &name, &value) {
                     entity.state.set(&fp, next_value.clone());
                     self.entity_rewrite.replacements.push(FieldReplacement {
-                        serializer: entity.class.serializer.clone(),
-                        fp,
-                        value: next_value,
                         value_start,
                         value_end,
+                        kind: ReplacementKind::Value {
+                            serializer: entity.class.serializer.clone(),
+                            fp,
+                            value: next_value,
+                        },
                     });
                 }
             }
@@ -267,12 +295,14 @@ where
 
         self.entity_rewrite.decoded_fields.clear();
         let mut paths = std::mem::take(&mut self.entity_rewrite.rewrite_paths);
+        let mut values_end = bit_position(reader);
         for fp in paths.iter().copied() {
             let name = entity.class.serializer.get_name(&fp);
             let decoder = entity.class.serializer.get_decoder(&fp);
             let value_start = bit_position(reader);
             let value = decoder.decode(reader);
             let value_end = bit_position(reader);
+            values_end = value_end;
             entity.state.set(&fp, value);
             self.entity_rewrite.decoded_fields.push(DecodedEntityField {
                 fp,
@@ -285,23 +315,73 @@ where
         self.entity_rewrite.rewrite_paths = paths;
 
         let mut decoded_fields = std::mem::take(&mut self.entity_rewrite.decoded_fields);
-        for field in decoded_fields.drain(..) {
-            let Some(value) = entity.state.get_value(&field.fp) else {
-                continue;
+        let mut replaced: Vec<Option<FieldValue>> = Vec::with_capacity(decoded_fields.len());
+        for field in decoded_fields.iter() {
+            let replacement = match entity.state.get_value(&field.fp) {
+                Some(value) => self.replace_entity_field(event, entity, &field.name, value),
+                None => None,
             };
-            let replacement = self.replace_entity_field(event, entity, &field.name, value);
-
-            if let Some(next_value) = replacement {
+            if let Some(next_value) = &replacement {
                 entity.state.set(&field.fp, next_value.clone());
-                self.entity_rewrite.replacements.push(FieldReplacement {
-                    serializer: entity.class.serializer.clone(),
-                    fp: field.fp,
-                    value: next_value,
-                    value_start: field.value_start,
-                    value_end: field.value_end,
-                });
             }
+            replaced.push(replacement);
         }
+
+        let added = self.add_entity_fields(event, entity);
+        let serializer = entity.class.serializer.clone();
+        let mut added_fields: Vec<(FieldPath, FieldValue)> = Vec::with_capacity(added.len());
+        for (name, value) in added {
+            let fp = serializer.get_path(&name).map_err(|_| {
+                ParserError::IoError(format!("cannot add unknown field {name}"))
+            })?;
+            added_fields.retain(|(other, _)| *other != fp);
+            added_fields.push((fp, value));
+        }
+
+        if added_fields.is_empty() {
+            for (field, replacement) in decoded_fields.iter().zip(replaced) {
+                if let Some(value) = replacement {
+                    self.entity_rewrite.replacements.push(FieldReplacement {
+                        value_start: field.value_start,
+                        value_end: field.value_end,
+                        kind: ReplacementKind::Value {
+                            serializer: serializer.clone(),
+                            fp: field.fp,
+                            value,
+                        },
+                    });
+                }
+            }
+        } else {
+            // the whole field list of this entity gets re-encoded, sorted like the engine sends it
+            let mut fields: Vec<(FieldPath, BlockValue)> = Vec::new();
+            for (field, replacement) in decoded_fields.iter().zip(replaced) {
+                if added_fields.iter().any(|(fp, _)| *fp == field.fp) {
+                    continue;
+                }
+                let value = match replacement {
+                    Some(value) => BlockValue::New(value),
+                    None => BlockValue::Original(field.value_start, field.value_end),
+                };
+                fields.push((field.fp, value));
+            }
+            for (fp, value) in added_fields {
+                entity.state.set(&fp, value.clone());
+                fields.push((fp, BlockValue::New(value)));
+            }
+            fields.sort_by(|(a, _), (b, _)| a.path[..=a.last].cmp(&b.path[..=b.last]));
+            let (paths, values) = fields.into_iter().unzip();
+            self.entity_rewrite.replacements.push(FieldReplacement {
+                value_start: paths_start,
+                value_end: values_end,
+                kind: ReplacementKind::Fields(FieldBlock {
+                    serializer,
+                    paths,
+                    values,
+                }),
+            });
+        }
+        decoded_fields.clear();
         self.entity_rewrite.decoded_fields = decoded_fields;
 
         Ok(())
