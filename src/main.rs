@@ -510,6 +510,7 @@ impl App {
                 self.view = home::View::new(&h.history);
                 self.home = *h;
                 self.hist_rows();
+                return self.fc_after_match();
             }
             Msg::GsiErr(e) => self.link = Link::Err(e),
             Msg::Gsi(ev) => {

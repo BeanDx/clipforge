@@ -38,6 +38,35 @@ for a in eas.get_all_level_actors():
     if a.get_actor_label().startswith("CF_"):
         eas.destroy_actor(a)
 
+# ---- декали карты: glTF-импорт делает их полупрозрачными (MI_Default_Blend), а полупрозрачное почти не ловит
+# объёмную дымку — против солнца пятна, граффити и буквы точек торчат тёмными прямоугольниками.
+# Переводим их в Masked по альфе: рисуются как поверхность, туман и свет как у стены. Стекло остаётся прозрачным.
+DECAL_ACTORS = set()  # меши-наклейки: без теней (иначе «висят» над полом) и не ловят лучи пуль
+def fix_decals():
+    done, seen, shad = 0, set(), 0
+    is_decal = lambda m_: isinstance(m_, unreal.MaterialInstanceConstant) and m_.get_editor_property("parent") is not None         and m_.get_editor_property("parent").get_path_name().endswith("MI_Default_Blend") and "glass" not in m_.get_name().lower()
+    for a_ in eas.get_all_level_actors():
+        for c_ in a_.get_components_by_class(unreal.StaticMeshComponent):
+            mats = [m_ for m_ in c_.get_materials() if m_]
+            if not mats or not all(is_decal(m_) for m_ in mats): continue
+            DECAL_ACTORS.add(a_.get_path_name())
+            if c_.get_editor_property("cast_shadow"): c_.set_editor_property("cast_shadow", False); shad += 1
+            for m_ in mats:
+                if m_.get_path_name() in seen: continue
+                seen.add(m_.get_path_name())
+                o = m_.get_editor_property("base_property_overrides")
+                if o.get_editor_property("override_blend_mode") and o.get_editor_property("blend_mode") == unreal.BlendMode.BLEND_MASKED: continue
+                o.set_editor_property("override_blend_mode", True); o.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+                o.set_editor_property("override_opacity_mask_clip_value", True)
+                o.set_editor_property("opacity_mask_clip_value", float(os.environ.get("CF_DECAL_CLIP", "0.4")))
+                m_.set_editor_property("base_property_overrides", o)
+                unreal.MaterialEditingLibrary.update_material_instance(m_)
+                lib.save_loaded_asset(m_, False); done += 1
+    unreal.log(f"CF decals: {len(DECAL_ACTORS)} meshes, {done} materials -> masked, {shad} shadows off")
+if os.environ.get("CF_DECAL_MASK", "1") == "1":
+    try: fix_decals()
+    except Exception as e: unreal.log_warning(f"CF decals: {e}")
+
 # ---- солнце: из карты (glTF light_environment), тёплое, мягкие тени ----
 suns = all_of(unreal.DirectionalLight)
 sun = suns[0] if suns else eas.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 5000))
@@ -440,6 +469,39 @@ def tracer_material():
     MEL.connect_material_property(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     MEL.recompile_material(m); lib.save_asset(P_, False)
     return m
+# Тела игроков для луча пули: вертикальный цилиндр радиусом 16 юнитов от ног до макушки (72, в приседе 54).
+# Без них пуля, попавшая в соперника, пролетала насквозь и трассер упирался в пол за ним.
+BODIES = []
+if os.environ.get("CF_PLAYERS"):
+    for _pl in json.load(open(os.environ["CF_PLAYERS"])):
+        BODIES.append((_pl["name"], {q["t"]: q for q in _pl["rows"]}, _pl["rows"]))
+def body_hit(o, d, t, skip=None, tmax=1e9):
+    best = None
+    for name, prow_, rows_ in BODIES:
+        if name == skip or not rows_: continue
+        q = prow_.get(int(round(t))) or min(rows_, key=lambda x: abs(x["t"] - t))
+        if not q.get("alive", True): continue
+        cx, cy, z0 = q["y"] * S, q["x"] * S, q["z"] * S
+        z1, R = z0 + (72 - 18 * (q.get("duck") or 0)) * S, 16 * S
+        ox, oy = o.x - cx, o.y - cy
+        a = d.x * d.x + d.y * d.y; b = 2 * (ox * d.x + oy * d.y); c = ox * ox + oy * oy - R * R
+        disc = b * b - 4 * a * c
+        if a < 1e-9 or disc < 0: continue
+        t0 = (-b - math.sqrt(disc)) / (2 * a)
+        if t0 < 0 or t0 > tmax or (best is not None and t0 >= best): continue
+        if z0 <= o.z + d.z * t0 <= z1: best = t0
+    return best
+# Отдача: в демке взгляд записан без отдачи (aim punch не пишется), а игрок в очереди тянет прицел вниз, гася её.
+# Пули в CS2 летят по взгляду + отдача — почти туда, куда он целился на первом выстреле очереди. Без поправки
+# очередь «уходит в пол». Внутри очереди (выстрелы не реже раза в 16 тиков) — pitch первого выстрела + 15% ухода прицела.
+SPRAY_KEEP = float(os.environ.get("CF_SPRAY_KEEP", "0.15"))
+def spray_pitch(ticks, t, pitch_at):
+    ts = sorted(set(ticks)); i = max([k for k, x in enumerate(ts) if x <= t] or [-1])
+    if i < 0: return pitch_at(t)
+    j = i
+    while j > 0 and ts[j] - ts[j - 1] <= 16: j -= 1
+    p0, p = pitch_at(ts[j]), pitch_at(t)
+    return p0 + SPRAY_KEEP * (p - p0)
 # Карта импортирована с Nanite и без данных коллизии — лучи физики UE по ней ничего не находят. Поэтому луч считаем сами:
 # по габаритам мешей карты отбираем те, через которые он проходит, и ищем ближайший треугольник (Möller–Trumbore).
 _RAY_BOXES, _RAY_TRIS = None, {}
@@ -448,7 +510,7 @@ def _ray_boxes():
     if _RAY_BOXES is None:
         _RAY_BOXES = []
         for a_ in eas.get_all_level_actors():
-            if type(a_).__name__ != "StaticMeshActor" or a_.get_actor_label().startswith("CF_"): continue
+            if type(a_).__name__ != "StaticMeshActor" or a_.get_actor_label().startswith("CF_") or a_.get_path_name() in DECAL_ACTORS: continue
             c_ = a_.static_mesh_component
             if not c_ or not c_.static_mesh: continue
             o_, e_ = a_.get_actor_bounds(False)
@@ -594,8 +656,10 @@ if os.environ.get("CF_TRACER", "1" if LOOK == "bodycam" else "0") == "1":
     for f0, k in shots:
         t = T_FROM + f0 * TICK / FPS; r = at(t)
         eye = unreal.Vector(r["y"] * S, r["x"] * S, r["z"] * S)
-        d = aim(r["yaw"], r["pitch"])
+        d = aim(r["yaw"], spray_pitch([tt for tt, _ in EV["fires"]], t, lambda x: at(x)["pitch"]))
         h = ray_hit(eye + d * 20.0, d, FAR)
+        hb = body_hit(eye + d * 20.0, d, t, tmax=h if h is not None else FAR)
+        if hb is not None: h = hb
         if h is not None: n_tr["hit"] += 1
         hit = eye + d * (20.0 + (h if h is not None else FAR))
         if BC_POSE:
@@ -614,13 +678,55 @@ if os.environ.get("CF_TRACER", "1" if LOOK == "bodycam" else "0") == "1":
                 q = prow.get(t) or min(pl["rows"], key=lambda x: abs(x["t"] - t))
                 if not q.get("alive", True) or wkey(q.get("w")) not in GUNS: continue
                 eye = unreal.Vector(q["y"] * S, q["x"] * S, (q["z"] + 64 - 18 * (q.get("duck") or 0)) * S)
-                d = aim(q["yaw"], q.get("pitch", 0))
+                d = aim(q["yaw"], spray_pitch(pl.get("fires") or [], t, lambda x: (prow.get(x) or q).get("pitch", 0)))
                 right = unreal.Vector(-d.y, d.x, 0.0); right = right / max(1e-6, right.length())
                 mz = eye + d * 40.0 + right * 12.0 - unreal.Vector(0, 0, 12.0)
                 h = ray_hit(eye + d * 20.0, d, FAR)
+                hb = body_hit(eye + d * 20.0, d, t, skip=pl["name"], tmax=h if h is not None else FAR)
+                if hb is not None: h = hb
                 if h is not None: n_tr["hit"] += 1
                 tracer(f0, mz, eye + d * (20.0 + (h if h is not None else FAR)), "en"); n_tr["enemy"] += 1
     unreal.log(f"CF tracers: mine {n_tr['me']}, enemies {n_tr['enemy']}, hit map {n_tr['hit']}, ray {time.time() - t_ray:.1f}s, meshes {len(_RAY_TRIS)}")
+# ---- для звука (scripts/bodycam_audio.cjs): куда летят пули рядом с камерой и насколько закрыто место вокруг ----
+# shots — выстрелы (свои и соперников, чьи пули проходят ближе 10 м от камеры): откуда, докуда долетели по карте;
+# space — каждые 16 тиков дальность до стен по 8 направлениям и до потолка (см; null — дальше предела): эхо в миксе.
+# Координаты — как в демке (юниты CS). Файл кладётся рядом с cam.json.
+if os.environ.get("CF_AUDIO_PROBE", "1") == "1":
+    t_au = time.time()
+    AU_FAR = 8000.0
+    aim_ = lambda yaw_, pit_: unreal.Vector(math.cos(math.radians(-pit_)) * math.cos(math.radians(90.0 - yaw_)), math.cos(math.radians(-pit_)) * math.sin(math.radians(90.0 - yaw_)), math.sin(math.radians(-pit_)))
+    ue2cs = lambda v: [round(v.y / S, 1), round(v.x / S, 1), round(v.z / S, 1)]
+    cam_ue = lambda t: (lambda r: unreal.Vector(r["y"] * S, r["x"] * S, r["z"] * S))(at(t))
+    au = {"shots": [], "space": []}
+    def au_shot(t, who, w, eye, d):
+        c = cam_ue(t); v = c - eye
+        s = v.x * d.x + v.y * d.y + v.z * d.z
+        if who != "me" and (s < 0 or (c - (eye + d * s)).length() > 1000): return
+        h = ray_hit(eye + d * 20.0, d, AU_FAR)
+        hb = body_hit(eye + d * 20.0, d, t, skip=who, tmax=h if h is not None else AU_FAR)
+        if hb is not None: h = hb
+        au["shots"].append({"t": t, "who": who, "w": w, "from": ue2cs(eye), "to": ue2cs(eye + d * (20.0 + (h if h is not None else AU_FAR))), "hit": h is not None, "body": hb is not None})
+    try:
+        for t, wn in EV["fires"]:
+            if T_FROM - 8 <= t <= T_TO and wkey(wn) in GUNS:
+                r = at(t); au_shot(t, "me", wn, unreal.Vector(r["y"] * S, r["x"] * S, r["z"] * S), aim_(r["yaw"], spray_pitch([tt for tt, _ in EV["fires"]], t, lambda x: at(x)["pitch"])))
+        if os.environ.get("CF_PLAYERS"):
+            for pl in json.load(open(os.environ["CF_PLAYERS"])):
+                prow = {q["t"]: q for q in pl["rows"]}
+                for t in sorted(set(pl.get("fires") or [])):
+                    if not T_FROM - 64 <= t <= T_TO: continue
+                    q = prow.get(t) or min(pl["rows"], key=lambda x: abs(x["t"] - t))
+                    if not q.get("alive", True): continue
+                    au_shot(t, pl["name"], q.get("w"), unreal.Vector(q["y"] * S, q["x"] * S, (q["z"] + 64 - 18 * (q.get("duck") or 0)) * S), aim_(q["yaw"], spray_pitch(pl.get("fires") or [], t, lambda x: (prow.get(x) or q).get("pitch", 0))))
+        AU_DIRS = [unreal.Vector(math.cos(i * math.pi / 4), math.sin(i * math.pi / 4), 0.0) for i in range(8)] + [unreal.Vector(0.0, 0.0, 1.0)]
+        t = T_FROM
+        while t <= T_TO:
+            c = cam_ue(t)
+            au["space"].append([t] + [(lambda h: round(h) if h is not None else None)(ray_hit(c, d, 4000.0 if d.z == 0 else 2000.0)) for d in AU_DIRS])
+            t += 16
+        json.dump(au, open(os.path.join(os.path.dirname(CAM_JSON), "audio_space.json"), "w"))
+        unreal.log(f"CF audio probe: shots {len(au['shots'])}, space {len(au['space'])}, {time.time() - t_au:.1f}s, meshes {len(_RAY_TRIS)}")
+    except Exception as e: unreal.log_warning(f"CF audio probe: {e}")
 if os.environ.get("CF_VM", "1") == "1" and lib.does_asset_exist(WEAPONS["ak47"]["anim"]):
     cc.set_enable_first_person_field_of_view(True)
     cc.set_first_person_field_of_view(float(os.environ.get("CF_VM_FOV") or 2 * math.degrees(math.atan(math.tan(math.radians(34)) * 4 / 3))))  # viewmodel_fov 68
@@ -810,7 +916,10 @@ if os.environ.get("CF_AGENTS", "1") == "1" and lib.does_asset_exist(AG_ANIM):
             while yb - a["yaw"] > 180: yb -= 360
             while yb - a["yaw"] < -180: yb += 360
             return {"x": a["x"] + (b["x"] - a["x"]) * k, "y": a["y"] + (b["y"] - a["y"]) * k, "z": a["z"] + (b["z"] - a["z"]) * k, "yaw": a["yaw"] + (yb - a["yaw"]) * k, "alive": a["alive"]}
-        death_t = next((r["t"] for r in pl["rows"] if not r["alive"] and r["t"] > T_FROM - 40), None)
+        # тик смерти: первый мёртвый после живого; убит ещё до отрезка — труп уже лежит (а не падает заново в первом кадре)
+        rws = pl["rows"]
+        death_t = next((r["t"] for i, r in enumerate(rws) if not r["alive"] and i > 0 and rws[i - 1]["alive"]), None)
+        if death_t is None and rws and not rws[0]["alive"]: death_t = rws[0]["t"] - 100000
         act = eas.spawn_actor_from_class(unreal.SkeletalMeshActor, unreal.Vector(0, 0, 0)); act.set_actor_label("CF_Agent_" + pl["name"])
         ac = act.skeletal_mesh_component
         ac.set_skinned_asset_and_update(unreal.load_asset(AG_MESH), True)
@@ -864,8 +973,12 @@ if os.environ.get("CF_AGENTS", "1") == "1" and lib.does_asset_exist(AG_ANIM):
                 off, ln = ag_clips["offsets"][clip], ag_clips["lengths"][clip]
                 # смерть играется один раз, дальше держится последний кадр (иначе клип зацикливается)
                 parts = [(s0, fi, off, ln)]
-                if clip.startswith("death") and fi - s0 > ln:
-                    parts = [(s0, s0 + ln, off, ln), (s0 + ln, fi, off + ln - 1, 1)]
+                if clip.startswith("death"):
+                    # умер до начала отрезка — часть анимации уже прошла
+                    done = min(ln - 1, max(0, -fr_of(death_t))) if s0 == 0 else 0
+                    rest = ln - done
+                    parts = [(s0, min(fi, s0 + rest), off + done, rest)]
+                    if fi - s0 > rest: parts.append((s0 + rest, fi, off + ln - 1, 1))
                 for (p0, p1, po, pl_) in parts:
                     sec = atrk.add_section(); sec.set_range(p0, p1)
                     prm = sec.get_editor_property("params"); prm.set_editor_property("animation", ag_anim)

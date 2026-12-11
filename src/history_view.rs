@@ -18,6 +18,8 @@ pub const SHORT: usize = 3;
 const FC_WAIT: Duration = Duration::from_secs(600);
 /// the Valve match list refreshes itself on open if it's older than 30 minutes
 const VALVE_AUTO: u64 = 30 * 60_000;
+/// the FACEIT list goes stale: matches played after it was fetched get no FACEIT row or demo
+const FC_STALE: Duration = Duration::from_secs(120);
 const FACEIT: u32 = 0xff5500;
 
 #[derive(Debug, Clone)]
@@ -27,6 +29,7 @@ pub enum HMsg {
     FcDownload(usize),
     FcStopWait,
     FcPoll,
+    FcLater,
     FcImported(Result<Vec<Imported>, String>),
     FcFixedOk,
     ValveFetch,
@@ -46,6 +49,9 @@ pub struct HistUi {
     pub replays: Vec<Replay>,
     pub fc: Vec<FaceitMatch>,
     fc_key: String,
+    /// when the FACEIT list was last fetched, and whether a fetch is running
+    fc_at: Option<Instant>,
+    fc_busy: bool,
     fc_err: String,
     /// FACEIT match whose demo we're waiting for in Downloads, and until when
     waiting: Option<(String, Instant)>,
@@ -127,12 +133,7 @@ impl App {
             t.push(Task::perform(blocking(move || replays::list_replays(c)), |r| Msg::Hist(HMsg::Replays(r))));
             t.push(Task::perform(blocking(move || faceit::faceit_import(cs2)), |r| Msg::Hist(HMsg::FcImported(r))));
         }
-        let key = self.settings.faceit_key.trim().to_string();
-        let me = self.my_steamid();
-        if key.len() >= 32 && !me.is_empty() && key != self.hist.fc_key {
-            self.hist.fc_key = key.clone();
-            t.push(Task::perform(blocking(move || faceit::faceit_recent(key, me)), |r| Msg::Hist(HMsg::Fc(r))));
-        }
+        t.push(self.fc_fetch(false));
         if self.hist.valve.as_ref().is_some_and(|v| clipforge_core::util::now_ms().saturating_sub(v.0) > VALVE_AUTO)
             && !self.hist.v_busy
             && !clipforge_core::util::process_running("cs2.exe")
@@ -142,15 +143,40 @@ impl App {
         Task::batch(t)
     }
 
+    /// FACEIT matches: when the key changed, the list is stale, or `now` (a match just ended)
+    pub(crate) fn fc_fetch(&mut self, now: bool) -> Task<Msg> {
+        let key = self.settings.faceit_key.trim().to_string();
+        let me = self.my_steamid();
+        let h = &mut self.hist;
+        let stale = h.fc_at.is_none_or(|at| at.elapsed() > FC_STALE);
+        if key.len() < 32 || me.is_empty() || h.fc_busy || !(now || stale || key != h.fc_key) {
+            return Task::none();
+        }
+        h.fc_key = key.clone();
+        h.fc_busy = true;
+        Task::perform(blocking(move || faceit::faceit_recent(key, me)), |r| Msg::Hist(HMsg::Fc(r)))
+    }
+
+    /// a match just ended: FACEIT lists it a minute or two later, so ask now and once more after a while
+    pub(crate) fn fc_after_match(&mut self) -> Task<Msg> {
+        let later = Task::perform(blocking(|| std::thread::sleep(Duration::from_secs(150))), |_| Msg::Hist(HMsg::FcLater));
+        Task::batch([self.fc_fetch(true), later])
+    }
+
     pub(crate) fn hist_update(&mut self, m: HMsg) -> Task<Msg> {
         let h = &mut self.hist;
         match m {
             HMsg::Replays(r) => h.replays = r,
+            HMsg::FcLater => return self.fc_fetch(true),
             HMsg::Fc(Ok(l)) => {
+                h.fc_busy = false;
+                h.fc_at = Some(Instant::now());
                 h.fc = l;
                 h.fc_err.clear();
             }
             HMsg::Fc(Err(e)) => {
+                h.fc_busy = false;
+                h.fc_at = Some(Instant::now());
                 h.fc_err = e;
                 h.fc_key.clear();
             }

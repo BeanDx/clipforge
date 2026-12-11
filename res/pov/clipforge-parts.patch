@@ -31,15 +31,15 @@ index 72597ba..80cf385 100644
  			advancedfx::Message("mirv_pov enabled. Use mp_forcecamera 0 for cross-team switching.\n");
  			return;
 diff --git a/AfxHookSource2/MirvPovCore.cpp b/AfxHookSource2/MirvPovCore.cpp
-index 27be2ba..e4eee8b 100644
+index 27be2ba..fee590e 100644
 --- a/AfxHookSource2/MirvPovCore.cpp
 +++ b/AfxHookSource2/MirvPovCore.cpp
-@@ -179,22 +179,25 @@ void MirvPov_OnPanoramaLayoutFileLoaded(const char * filePath)
+@@ -179,23 +179,26 @@ void MirvPov_OnPanoramaLayoutFileLoaded(const char * filePath)
      MirvPovHud_OnPanoramaLayoutFileLoaded(filePath);
  }
  
 +// 1024|2048|4096|8192: the TeamHealth hooks (part 4), split for testing
-+int g_MirvPovParts = 0x3ff | 1024 | 2048 | 4096 | 8192;
++int g_MirvPovParts = 0x3ff | 1024 | 2048 | 4096 | 8192 | 16384;
 +
  void MirvPov_Enable(HMODULE clientDll)
  {
@@ -63,10 +63,12 @@ index 27be2ba..e4eee8b 100644
  
      g_MirvPovEnabled = true;
 -    MirvPovFeedback_Initialize(clientDll);
+-    MirvPov_UpdateVoiceTeam();
 +    if(g_MirvPovParts & 64) MirvPovFeedback_Initialize(clientDll);
-     MirvPov_UpdateVoiceTeam();
++    if(g_MirvPovParts & 16384) MirvPov_UpdateVoiceTeam();
  }
  
+ void MirvPov_Disable()
 diff --git a/AfxHookSource2/MirvPovTeamHealth.cpp b/AfxHookSource2/MirvPovTeamHealth.cpp
 index 9ef6c82..074e6c2 100644
 --- a/AfxHookSource2/MirvPovTeamHealth.cpp
@@ -103,3 +105,19 @@ index 9ef6c82..074e6c2 100644
      if(NO_ERROR != DetourTransactionCommit()) {
          g_OrgGetLocalPlayerController = nullptr;
          g_GetPlayerControllerFromSlot = nullptr;
+diff --git a/AfxHookSource2/MirvPovVoice.cpp b/AfxHookSource2/MirvPovVoice.cpp
+index f79ce99..e612909 100644
+--- a/AfxHookSource2/MirvPovVoice.cpp
++++ b/AfxHookSource2/MirvPovVoice.cpp
+@@ -159,7 +159,11 @@ static bool MirvPov_IsVoicePlayerSlotOnWatchedTeam(unsigned int playerSlot) {
+         && voiceController->GetTeam() == watchedTeam;
+ }
+ 
++extern int g_MirvPovParts;
++
++// 16384 in mirv_pov_parts: hear only the watched player's team (as in game); off = tv_listen_voice_indices stays as set
+ void MirvPov_UpdateVoiceTeam() {
++    if(!(g_MirvPovParts & 16384)) return;
+     CEntityInstance * watchedController = GetCurrentPovPlayerController();
+     if(nullptr == watchedController || !watchedController->IsPlayerController()) return;
+ 

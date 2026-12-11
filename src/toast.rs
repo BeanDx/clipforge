@@ -303,11 +303,12 @@ impl Toast {
     fn btn<'a>(&self, i: u8, label: &'a str, main: bool, msg: TMsg) -> Element<'a, TMsg> {
         let h = self.hover[i as usize];
         let body: Element<TMsg> = if main {
-            row![text("▶").size(11).color(col(INK_DARK)), text(label).font(UI_B).size(13).color(col(INK_DARK))].spacing(7).align_y(iced::Alignment::Center).into()
+            row![text("▶").size(11).color(col(INK_DARK)), text(label).font(UI_B).size(13).color(col(INK_DARK)).wrapping(text::Wrapping::None)].spacing(7).align_y(iced::Alignment::Center).into()
         } else {
-            text(label).font(UI_M).size(13).color(col(TEXT)).into()
+            text(label).font(UI_M).size(13).color(col(TEXT)).wrapping(text::Wrapping::None).into()
         };
-        let b = container(body).padding([8, 16]).style(move |_: &Theme| {
+        // both buttons share the row equally and have the same height: a long label used to wrap to two lines
+        let b = container(body).padding([0, 10]).width(Length::Fill).height(34).center_x(Length::Fill).center_y(34).style(move |_: &Theme| {
             if main {
                 container::Style {
                     background: Some(grad(1.0)),
@@ -441,9 +442,10 @@ impl Toast {
             text(title).font(UI_B).size(17).color(Color::WHITE),
             text(sub).font(MONO).size(11.5).color(col(DIM)),
             Space::new().height(4),
-            row![self.btn(1, t!("Watch"), true, TMsg::Watch), self.btn(2, t!("Show in folder"), false, TMsg::Folder)].spacing(8),
+            row![self.btn(1, t!("Watch"), true, TMsg::Watch), self.btn(2, t!("In folder"), false, TMsg::Folder)].spacing(8),
         ]
-        .spacing(5);
+        .spacing(5)
+        .width(Length::Fill);
         row![thumb, info].spacing(16).align_y(iced::Alignment::Center).into()
     }
 }

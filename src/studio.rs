@@ -310,7 +310,7 @@ impl App {
                 };
                 if v.is_empty() { t!("game audio").into() } else { v.into() }
             }
-            5 => match self.sk.choice.count() {
+            5 => match self.sk.total {
                 0 => t!("as in demo").into(),
                 n => t!("replaced: {n}", n),
             },

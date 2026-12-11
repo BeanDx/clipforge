@@ -313,10 +313,20 @@ fn within(a: u64, b: u64, d: u64) -> bool {
     a.abs_diff(b) < d
 }
 
-/// a downloaded demo that looks like the match: same map, file appeared after the match (within 3 days)
-fn demo_for(m: &MatchRec, rp: &[Replay]) -> Option<usize> {
+/// FACEIT (1-<uuid>-1-1.dem) and Valve (match730_...) demos belong to their platform match by name
+fn platform_demo(r: &Replay) -> bool {
+    let n = std::path::Path::new(&r.path).file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    n.starts_with("match730_") || (n.starts_with("1-") && n.len() > 40)
+}
+/// a downloaded demo that looks like a match with no platform: same map, file appeared soonest after the match
+/// (within 3 days), not a platform demo and not taken by another row
+fn demo_for(m: &MatchRec, rp: &[Replay], taken: &[usize]) -> Option<usize> {
     let end = m.ended.unwrap_or(m.started);
-    rp.iter().position(|r| r.map == m.map && r.modified >= m.started && r.modified.saturating_sub(end) < 3 * DAY)
+    rp.iter()
+        .enumerate()
+        .filter(|(i, r)| !taken.contains(i) && !platform_demo(r) && r.map == m.map && r.modified >= m.started && r.modified.saturating_sub(end) < 3 * DAY)
+        .min_by_key(|(_, r)| r.modified)
+        .map(|(i, _)| i)
 }
 /// a FACEIT demo is recognized by its file name: 1-<match uuid>-1-1.dem
 fn faceit_demo(f: &FaceitMatch, rp: &[Replay]) -> Option<usize> {
@@ -354,7 +364,8 @@ pub fn rows(view: &View, rp: &[Replay], fc: &[FaceitMatch], vm: &[ValveMatch]) -
         let m = &view.matches[i];
         let f = faceit_for(m, fc);
         let v = if f.is_some() { None } else { valve_for(m, vm) };
-        let demo = f.and_then(|f| faceit_demo(&fc[f], rp)).or_else(|| v.and_then(|v| valve_demo(&vm[v], rp))).or_else(|| demo_for(m, rp));
+        // a platform match gets only its own demo by name; the guess by map and time is for the rest (below)
+        let demo = f.and_then(|f| faceit_demo(&fc[f], rp)).or_else(|| v.and_then(|v| valve_demo(&vm[v], rp)));
         let x = Row { t: m.started, m: Some(i), f, v, demo, hl: m.rounds.iter().filter(|r| !r.tags.is_empty()).count() };
         match f.map(|f| fc[f].id.clone()).or_else(|| v.map(|v| vm[v].id.clone())) {
             None => gsi_rows.push(x),
@@ -370,6 +381,16 @@ pub fn rows(view: &View, rp: &[Replay], fc: &[FaceitMatch], vm: &[ValveMatch]) -
         main.demo = main.demo.or_else(|| g.iter().find_map(|x| x.demo));
         main.hl = g.iter().map(|x| x.hl).sum();
         gsi_rows.push(main);
+    }
+    // guessed demos for game matches without a platform, oldest match first so each gets the next file
+    let mut taken: Vec<usize> = gsi_rows.iter().filter_map(|x| x.demo).collect();
+    let mut order: Vec<usize> = (0..gsi_rows.len()).filter(|&j| gsi_rows[j].f.is_none() && gsi_rows[j].v.is_none() && gsi_rows[j].demo.is_none()).collect();
+    order.sort_by_key(|&j| gsi_rows[j].t);
+    for j in order {
+        if let Some(d) = gsi_rows[j].m.and_then(|i| demo_for(&view.matches[i], rp, &taken)) {
+            taken.push(d);
+            gsi_rows[j].demo = Some(d);
+        }
     }
     let mut all = gsi_rows.clone();
     for (i, f) in fc.iter().enumerate() {

@@ -70,6 +70,67 @@ const STEPS = {
 const MAP_SURFACE = { de_dust2: "sand", de_mirage: "tile" };
 // шорох формы поверх своих шагов (suit_ct_10 в игре нет)
 const SUIT = { 2: st("suit_t", 12), 3: st("suit_ct", 9).concat(st("suit_ct", 1, 11)) };
+// оружие в руках: доставание при смене, перезарядка (магазин, затвор), передёргивание после выстрела у болтовок и помповых.
+// Моменты внутри перезарядки — доли длины клипа модели (кадры 30 fps из vm_*_clips.json)
+const RELOAD = (len, steps) => steps.map(([k, f]) => [k, (len / 30) * f]);
+const mag = (dir, p, len, bolt = ["boltback", "boltforward"]) => RELOAD(len, [
+  [`${dir}/${p}_clipout`, 0.16], [`${dir}/${p}_clipin`, 0.5], ...(bolt ? [[`${dir}/${p}_${bolt[0]}`, 0.7], [`${dir}/${p}_${bolt[1]}`, 0.77]] : []),
+]);
+const pistol = (dir, p, len, slide = ["slideback", "sliderelease"]) => mag(dir, p, len, slide);
+const shells = (dir, list) => [0.45, 0.95, 1.45].map((t, i) => [`${dir}/${list[i % list.length]}`, t]);
+const HAND = {
+  "Glock-18": { draw: "glock18/glock_draw", reload: pistol("glock18", "glock", 69) },
+  "P2000": { draw: "hkp2000/hkp2000_draw", reload: pistol("hkp2000", "hkp2000", 69) },
+  "USP-S": { draw: "usp/usp_draw", reload: pistol("usp", "usp", 66) },
+  "P250": { draw: "p250/p250_draw", reload: pistol("p250", "p250", 69) },
+  "Five-SeveN": { draw: "fiveseven/fiveseven_draw", reload: pistol("fiveseven", "fiveseven", 69) },
+  "Tec-9": { draw: "tec9/tec9_draw", reload: pistol("tec9", "tec9", 78, ["boltpull", "boltrelease"]) },
+  "CZ75-Auto": { draw: "p250/p250_draw", reload: RELOAD(83, [["p250/p250_clipout", 0.16], ["cz75a/cz75_clipin_01", 0.5], ["p250/p250_sliderelease", 0.75]]) },
+  "Desert Eagle": { draw: "deagle/de_draw", reload: pistol("deagle", "de", 67, ["slideback", "slideforward"]) },
+  "R8 Revolver": { draw: "revolver/revolver_draw", reload: RELOAD(69, [["revolver/revolver_sideback", 0.1], ["revolver/revolver_clipout", 0.25], ["revolver/revolver_clipin", 0.6], ["revolver/revolver_siderelease", 0.8]]) },
+  "Dual Berettas": { draw: "elite/elite_draw", reload: RELOAD(115, [["elite/elite_reloadstart", 0.08], ["elite/elite_clipout", 0.18], ["elite/elite_leftclipin", 0.45], ["elite/elite_rightclipin", 0.65], ["elite/elite_sliderelease", 0.82]]) },
+  // у AK в CS2 своих щелчков магазина нет — магазин от Galil, затвор свой
+  "AK-47": { draw: "ak47/ak47_draw", reload: RELOAD(93, [["ak47/ak47_clipout_01", 0.16], ["galilar/galil_clipin", 0.5], ["ak47/ak47_boltpull", 0.72]]) },
+  "M4A4": { draw: "m4a1/m4a1_draw", reload: mag("m4a1", "m4a1", 93) },
+  "M4A1-S": { draw: "m4a1/m4a1_draw", reload: mag("m4a1", "m4a1", 93, ["silencer_boltback", "silencer_boltforward"]) },
+  "FAMAS": { draw: "famas/famas_draw", reload: mag("famas", "famas", 100) },
+  "Galil AR": { draw: "galilar/galil_draw", reload: mag("galilar", "galil", 92) },
+  "AUG": { draw: "aug/aug_draw", reload: mag("aug", "aug", 97, ["boltpull", "boltrelease"]) },
+  "SG 553": { draw: "sg556/sg556_draw", reload: mag("sg556", "sg556", 84) },
+  "AWP": { draw: "awp/awp_draw", reload: mag("awp", "awp", 111), bolt: ["awp/awp_boltback", "awp/awp_boltforward"] },
+  "SSG 08": { draw: "ssg08/ssg08_draw", reload: mag("ssg08", "ssg08", 112), bolt: ["ssg08/ssg08_boltback", "ssg08/ssg08_boltforward"] },
+  "SCAR-20": { draw: "scar20/scar20_draw", reload: mag("scar20", "scar20", 93) },
+  "G3SG1": { draw: "g3sg1/g3sg1_draw", reload: mag("g3sg1", "g3sg1", 141, ["slideback", "slideforward"]) },
+  "MAC-10": { draw: "mac10/mac10_draw", reload: mag("mac10", "mac10", 78) },
+  "MP9": { draw: "mp9/mp9_draw", reload: mag("mp9", "mp9", 65) },
+  "MP7": { draw: "mp7/mp7_draw", reload: mag("mp7", "mp7", 95, ["slideback", "slideforward"]) },
+  "MP5-SD": { draw: "mp5/mp5_draw", reload: mag("mp5", "mp5", 90, ["slideback", "slideforward"]) },
+  "UMP-45": { draw: "ump45/ump45_draw", reload: mag("ump45", "ump45", 104) },
+  "P90": { draw: "p90/p90_draw", reload: mag("p90", "p90", 102) },
+  "PP-Bizon": { draw: "bizon/bizon_draw", reload: mag("bizon", "bizon", 74) },
+  "Nova": { draw: "nova/nova_draw", reload: shells("nova", ["nova_insertshell_01", "nova_insertshell_02", "nova_insertshell_03"]), pump: ["nova/nova_pump"] },
+  "XM1014": { draw: "xm1014/xm1014_draw", reload: shells("xm1014", ["xm1014_insertshell_01", "xm1014_insertshell_02", "xm1014_insertshell_03"]) },
+  "Sawed-Off": { draw: "sawedoff/sawedoff_draw", reload: shells("sawedoff", ["sawedoff_insertshell_01", "sawedoff_insertshell_02", "sawedoff_insertshell_03"]), pump: ["sawedoff/sawedoff_pump"] },
+  "MAG-7": { draw: "mag7/mag7_draw", reload: mag("mag7", "mag7", 75, ["pump_back", "pump_forward"]), pump: ["mag7/mag7_pump_back", "mag7/mag7_pump_forward"] },
+  "M249": { draw: "m249/m249_draw", reload: RELOAD(172, [["m249/m249_coverup", 0.12], ["m249/m249_boxout", 0.25], ["m249/m249_boxin", 0.5], ["m249/m249_chain", 0.62], ["m249/m249_coverdown", 0.78], ["m249/m249_pump", 0.88]]) },
+  "Negev": { draw: "negev/negev_draw", reload: RELOAD(172, [["negev/negev_coverup", 0.12], ["negev/negev_boxout", 0.25], ["negev/negev_boxin", 0.5], ["negev/negev_chain", 0.62], ["negev/negev_coverdown", 0.78], ["negev/negev_pump", 0.88]]) },
+  "Flashbang": { draw: "flashbang/flashbang_draw" }, "High Explosive Grenade": { draw: "hegrenade/he_draw" }, "HE Grenade": { draw: "hegrenade/he_draw" },
+  "Smoke Grenade": { draw: "smokegrenade/smokegrenade_draw" }, "Molotov": { draw: "molotov/molotov_draw" },
+  "Incendiary Grenade": { draw: "incgrenade/inc_grenade_draw" }, "Decoy Grenade": { draw: "decoy/decoy_draw" },
+  "C4 Explosive": { draw: "c4/c4_draw" }, "C4": { draw: "c4/c4_draw" }, "Zeus x27": { draw: "taser/taser_draw" },
+};
+const KNIFE = { draw: "knife/knife_deploy1" };
+// чужие пули мимо камеры: у винтовок — сверхзвуковой «треск», у пистолетов, ПП и дробовиков — дозвуковой свист;
+// попадания в карту рядом — удар пули о бетон (поверхность не знаем). Куда летят пули — audio_space.json из scene.py
+const nn = (base, k) => Array.from({ length: k }, (_, i) => `${base}_0${i + 1}`);
+const WHIZ = { crack: nn("fx/nearmiss/bulletby_supersonic_crack", 7), sub: nn("fx/nearmiss/bulletby_subsonic", 7) };
+const SUBSONIC = new Set(["Glock-18", "USP-S", "P2000", "P250", "Five-SeveN", "Tec-9", "CZ75-Auto", "Dual Berettas", "R8 Revolver",
+  "MAC-10", "MP9", "MP7", "MP5-SD", "UMP-45", "P90", "PP-Bizon", "Nova", "XM1014", "Sawed-Off", "MAG-7"]);
+const IMPACT = Array.from({ length: 7 }, (_, i) => `physics/concrete/concrete_impact_bullet${i + 1}`);
+const FLESH = Array.from({ length: 5 }, (_, i) => `physics/flesh/flesh_impact_bullet${i + 1}`); // пуля в тело игрока
+const BULLET_MS = 800; // скорость пули, м/с
+const WHIZ_M = 4, IMPACT_M = 15; // свист — пуля прошла ближе стольких метров, попадание — слышно ближе стольких
+const handOf = (w) => HAND[w] || (/knife|bayonet|karambit|daggers|butterfly|falchion|bowie|huntsman|navaja|stiletto|talon|ursus|kukri|nomad|skeleton|survival|paracord|classic|gut|flip/i.test(w || "") ? KNIFE : null);
 const STEP_EVERY = 80; // юнитов пути между шагами: на беге с AK (215 ю/с) ~0.37 с
 const STEP_SPEED = 140; // медленнее (шифт, присед) — тихо, как в игре
 const STEP_HEAR_M = 28; // соперников дальше не слышно
@@ -79,8 +140,10 @@ const ALL = [...new Set([
   ...Object.values(NADE).flatMap((x) => [...x.near, ...x.far]), ...Object.values(FIRE), ...Object.values(THROW),
   ...C4.keys, C4.plant, C4.beep, ...C4.explode, C4.defuse, C4.disarm,
   ...Object.values(STEPS).flatMap((x) => [...x.step, ...x.land]), ...Object.values(SUIT).flat(),
+  ...[...Object.values(HAND), KNIFE].flatMap((h) => [h.draw, ...(h.reload || []).map(([k]) => k), ...(h.bolt || []), ...(h.pump || [])]),
+  ...WHIZ.crack, ...WHIZ.sub, ...IMPACT, ...FLESH,
 ])];
-const soundPath = (k) => (k.startsWith("player/") ? `sounds/${k}` : `sounds/weapons/${k}`);
+const soundPath = (k) => (/^(player|physics)\//.test(k) ? `sounds/${k}` : `sounds/weapons/${k}`);
 
 // WAV PCM 16 бит → [левый, правый] Float32Array на RATE (другую частоту грубо пересэмплируем)
 function readWav(file) {
@@ -246,6 +309,33 @@ try {
     c4++;
   }
 
+  // оружие в руках: доставание, перезарядка, затвор/помпа после выстрела; при смене оружия недоигранное обрывается
+  const wl = (ev.weapon || []).filter(([, w]) => w && w !== "?");
+  const changes = wl.filter(([, w], i) => i > 0 && w !== wl[i - 1][1]).map(([t]) => t);
+  const heldAt = (t) => { let w = null; for (const [tt, x] of wl) { if (tt > t) break; w = x; } return w; };
+  const nextChange = (t) => changes.find((c) => c > t) ?? Infinity;
+  const inSegH = (t) => t >= start - 8 && t <= end;
+  let hand = 0;
+  const handPut = (k, at, until, g = 0.42) => {
+    if (at * TICK + start >= until) return;
+    put(snd(k), at, g, g); hand++;
+  };
+  for (const t of changes) {
+    const h = handOf(heldAt(t));
+    if (h && inSegH(t)) handPut(h.draw, sec(t), nextChange(t), 0.4);
+  }
+  for (const t of ev.reloads || []) {
+    const h = handOf(heldAt(t));
+    if (!h || !h.reload || t > end || t + 6 * TICK < start) continue;
+    for (const [k, d] of h.reload) handPut(k, sec(t) + d, nextChange(t), 0.45);
+  }
+  for (const [t] of ev.fires || []) {
+    const h = handOf(heldAt(t));
+    if (!h || !inSegH(t)) continue;
+    if (h.bolt) { handPut(h.bolt[0], sec(t) + 0.5, nextChange(t), 0.4); handPut(h.bolt[1], sec(t) + 0.72, nextChange(t), 0.4); }
+    if (h.pump) h.pump.forEach((k, i) => handPut(k, sec(t) + 0.32 + i * 0.15, nextChange(t), 0.45));
+  }
+
   // шаги: по пройденному пути на земле, быстрее STEP_SPEED; приземление после прыжка или падения
   const metaFile = path.join(dataDir, "meta.json");
   const meta = fs.existsSync(metaFile) ? JSON.parse(fs.readFileSync(metaFile, "utf8")) : {};
@@ -294,6 +384,98 @@ try {
     });
   }
 
+  // пули рядом: свист мимо камеры и удары в стены и пол (из audio_space.json, его пишет scene.py до сведения звука)
+  const auFile = path.join(dataDir, "audio_space.json");
+  const au = fs.existsSync(auFile) ? JSON.parse(fs.readFileSync(auFile, "utf8")) : null;
+  let whiz = 0, impacts = 0;
+  for (const s of au?.shots || []) {
+    if (s.t < start - 64 || s.t > end) continue;
+    const [fx, fy, fz] = s.from, [tx, ty, tz] = s.to;
+    const L = Math.hypot(tx - fx, ty - fy, tz - fz) || 1, ux = (tx - fx) / L, uy = (ty - fy) / L, uz = (tz - fz) / L;
+    if (s.who !== "me") {
+      const c = camAt(s.t), along = (c.x - fx) * ux + (c.y - fy) * uy + (c.z - fz) * uz;
+      if (along > 0 && along < L) {
+        const px = fx + ux * along, py = fy + uy * along, pz = fz + uz * along;
+        const dm = Math.hypot(c.x - px, c.y - py, c.z - pz) * UNIT_M;
+        // ближе 0.6 м — пуля попала в самого игрока, это не свист
+        if (dm > 0.6 && dm < WHIZ_M) {
+          const sp = spatial(px, py, pz, s.t, 1, 0.75);
+          const g = Math.min(0.75, 0.9 / dm) / Math.max(sp.gl, sp.gr, 1e-6);
+          const set = SUBSONIC.has(s.w) ? WHIZ.sub : WHIZ.crack;
+          put(snd(set[whiz % set.length]), sec(s.t) + (along * UNIT_M) / BULLET_MS, sp.gl * g, sp.gr * g);
+          whiz++;
+        }
+      }
+    }
+    if (s.hit) {
+      const sp = spatial(tx, ty, tz, s.t, 1.6, 0.55);
+      const set = s.body ? FLESH : IMPACT;
+      if (sp.m < IMPACT_M) { put(snd(set[impacts % set.length]), sec(s.t) + (L * UNIT_M) / BULLET_MS + sp.delay, sp.gl, sp.gr); impacts++; }
+    }
+  }
+
+  // эхо по месту: дальность до стен (8 направлений) и потолка вокруг камеры из audio_space.json.
+  // Тесно или под крышей — короткий плотный ревер; стены в 8–40 м — отражения с задержкой по расстоянию; открыто — почти сухо
+  const space = (au?.space || []).map(([t, ...d]) => {
+    const hor = d.slice(0, 8).map((x) => (x == null ? 40 : x / 100)), up = d[8] == null ? null : d[8] / 100;
+    const mean = hor.reduce((a, b) => a + b, 0) / 8;
+    const close = Math.max(0, Math.min(1, (16 - mean) / 12));
+    const roof = up != null && up < 8 ? 1 : 0;
+    const far = hor.filter((x) => x >= 8 && x < 40);
+    return {
+      t, room: Math.min(1, 0.12 + 0.55 * close + 0.4 * roof),
+      echo: (far.length / 8) * (1 - 0.6 * roof), delay: far.length ? (2 * far.reduce((a, b) => a + b, 0) / far.length) / 343 : 0.1,
+    };
+  });
+  if (space.length) {
+    // параметры на каждый сэмпл: линейно между замерами
+    const param = (k) => {
+      const out = new Float32Array(len);
+      for (let i = 0; i < len; i++) {
+        const tk = start + (i / RATE) * TICK;
+        let j = 0; while (j < space.length - 2 && space[j + 1].t <= tk) j++;
+        const a = space[j], b = space[Math.min(space.length - 1, j + 1)], u = b.t > a.t ? Math.max(0, Math.min(1, (tk - a.t) / (b.t - a.t))) : 0;
+        out[i] = a[k] + (b[k] - a[k]) * u;
+      }
+      return out;
+    };
+    const room = param("room"), echo = param("echo"), delay = param("delay");
+    const inL = Float32Array.from(L), inR = Float32Array.from(R);
+    // ревер Шрёдера: 4 гребёнки с затуханием в петле и 2 фазовращателя, в правом канале чуть другие задержки
+    const reverb = (src, ms, off) => {
+      const combs = ms.map((m) => ({ b: new Float32Array(Math.round(((m + off) * RATE) / 1000)), i: 0, lp: 0 }));
+      const aps = [5.0, 1.7].map((m) => ({ b: new Float32Array(Math.round(((m + off * 0.3) * RATE) / 1000)), i: 0 }));
+      const out = new Float32Array(len);
+      for (let n = 0; n < len; n++) {
+        const t60 = 0.35 + 0.65 * room[n];
+        let y = 0;
+        for (const c of combs) {
+          const v = c.b[c.i]; c.lp += 0.45 * (v - c.lp);
+          c.b[c.i] = src[n] + c.lp * Math.pow(10, (-3 * c.b.length) / RATE / t60);
+          c.i = (c.i + 1) % c.b.length; y += v;
+        }
+        y *= 0.25;
+        for (const a of aps) { const v = a.b[a.i]; const w = y + 0.5 * v; a.b[a.i] = w; a.i = (a.i + 1) % a.b.length; y = v - 0.5 * w; }
+        out[n] = y;
+      }
+      return out;
+    };
+    const mono = inL.map((x, i) => (x + inR[i]) * 0.5);
+    const rl = reverb(mono, [29.7, 37.1, 41.1, 43.7], 0), rr = reverb(mono, [29.7, 37.1, 41.1, 43.7], 1.3);
+    // отражение от дальних стен: линия задержки с плавно меняющейся длиной, глухое (без верхов), пара повторов
+    const EB = new Float32Array(Math.round(0.35 * RATE)); let ei = 0, elp = 0, d0 = delay[0];
+    for (let n = 0; n < len; n++) {
+      d0 += 0.0005 * (delay[n] - d0);
+      const dl = Math.min(EB.length - 2, Math.max(1, d0 * RATE));
+      const rp = (ei - dl + EB.length) % EB.length, k0 = Math.floor(rp), fr = rp - k0;
+      const v = EB[k0] * (1 - fr) + EB[(k0 + 1) % EB.length] * fr;
+      elp += 0.25 * (v - elp);
+      EB[ei] = mono[n] + 0.3 * elp; ei = (ei + 1) % EB.length;
+      const e = elp * 0.45 * echo[n], w = 0.5 * room[n];
+      L[n] += rl[n] * w + e; R[n] += rr[n] * w + e * 0.85;
+    }
+  }
+
   // микрофон нательной камеры: мягкий перегруз на громком
   const pcm = Buffer.alloc(len * 4);
   const drive = 1.6, norm = Math.tanh(drive);
@@ -308,7 +490,7 @@ try {
   h.writeUInt32LE(RATE, 24); h.writeUInt32LE(RATE * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34);
   h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
   fs.writeFileSync(out, Buffer.concat([h, pcm]));
-  process.stdout.write(JSON.stringify({ own, enemy, nades, c4, steps, missing: [...cache].filter(([k, s]) => !s && !k.includes("@")).map(([k]) => k) }));
+  process.stdout.write(JSON.stringify({ own, enemy, nades, c4, steps, hand, whiz, impacts, space: space.length, missing: [...cache].filter(([k, s]) => !s && !k.includes("@")).map(([k]) => k) }));
 } catch (e) {
   process.stderr.write(String(e && e.message ? e.message : e));
   process.exit(1);

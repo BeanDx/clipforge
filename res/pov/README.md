@@ -2,11 +2,14 @@
 
 The CS2 hook of HLAE (https://github.com/advancedfx/advancedfx, MIT license, see LICENSE-HLAE.txt),
 built from tag v2.193.2 with the `mirv_pov` commits of advancedfx/advancedfx#1174 applied on top.
-Used only by the "As in game" HUD mode (src-tauri/src/pov.rs); the user's own HLAE install is left as is.
+Used only by the "As in game" HUD mode (core/src/rec/pov.rs); the user's own HLAE install is left as is.
 
 clipforge-parts.patch:
 - adds `mirv_pov_parts <mask>` (which parts `mirv_pov true` turns on; the TeamHealth hooks are split
   into bits 1024/2048/4096/8192), all on by default;
+- bit 16384 of `mirv_pov_parts`: every frame mirv_pov sets `tv_listen_voice_indices` to the watched
+  player's team. FragLight turns this bit off, so the voice chat chosen in the app (enemies, all, none)
+  is what you hear;
 - fixes the enemy-health filter of the top team bar on CS2 1.42: the TeamCounter builder asks the
   visibility flag five times, and forcing the 5th one false sends it down the "does the local player
   see this one" path, which in a demo crashes the game with "OnPreDataUpdate: missing ent 1". Only the

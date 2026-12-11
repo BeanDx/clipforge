@@ -1,12 +1,15 @@
 // Все игроки на отрезке демки — для 3D-превью клипа (src/features/scene3d).
 // argv: <demo> <startTick> <endTick> [<steamid>]
-// stdout: JSON { step, start, offset, players: [{ id, name, team, f: [[x, y, z, pitch, yaw, alive, duck, hp], ...] }], weapons }
+// stdout: JSON { step, start, offset, players: [{ id, name, team, f: [[x, y, z, pitch, yaw, alive, duck, hp], ...], w }], weapons }
+// players[].z — его прицел так же, как zoom
+// players[].w — оружие в руках этого игрока: [[номер кадра, имя], ...] со сменами (модели игроков в 3D)
 // weapons — оружие в руках игрока steamid: [[номер кадра, имя], ...] со сменами
 // kills — киллфид отрезка: [{ tick, a, an, at, v, vn, vt, w, hs, wb, smoke, blind, noscope, air, as, asn }]
 // shots — выстрелы (без гранат и ножа): [[tick, steamid], ...]
 // zoom — прицел игрока steamid: [[номер кадра, 0 | 1 | 2], ...] со сменами (0 — без зума)
 // nades — разрывы гранат: [{ k: smoke|fire|flash|he, t: тик начала, e: тик конца, x, y, z }]
 // С флагом --swarm <demo> <steamid> — путь игрока во всех раундах (окно «Рой», см. swarm()).
+// С флагом --match <demo> — раунды матча для 3D всего матча (см. match()).
 // С флагом --grenades вместо всего этого — полёт гранат: { nades: [{ k, id, p: [[tick, x, y, z], ...] }] }
 // f[i] — состояние на тике start + i * step (null — игрока в этом тике нет).
 // offset: game_time = tick / 64 + offset (время в XML mirv_campath — игровое).
@@ -53,10 +56,12 @@ function clipData(file, a, b, me) {
   for (const r of rows) {
     if (r.X == null || !r.steamid || String(r.steamid) === "0") continue;
     const id = String(r.steamid);
-    if (!byId.has(id)) byId.set(id, { id, name: r.name || "", team: r.team_num, f: new Array(n).fill(null) });
+    if (!byId.has(id)) byId.set(id, { id, name: r.name || "", team: r.team_num, f: new Array(n).fill(null), w: [], z: [] });
     const p = byId.get(id);
     const i = Math.round((r.tick - start) / STEP);
     if (i < 0 || i >= n) continue;
+    if (r.active_weapon_name) p.w.push([i, r.active_weapon_name]);
+    p.z.push([i, r.is_scoped ? Math.max(1, Math.min(2, r.zoom_lvl || 1)) : 0]);
     if (me && id === String(me)) {
       if (r.active_weapon_name) held[i] = r.active_weapon_name;
       zoomed[i] = r.is_scoped ? Math.max(1, Math.min(2, r.zoom_lvl || 1)) : 0;
@@ -70,6 +75,13 @@ function clipData(file, a, b, me) {
     offset = r ? Math.round((r.game_time - r.tick / 64) * 64) / 64 : 0;
   }
   const players = [...byId.values()].filter((p) => p.team === 2 || p.team === 3);
+  // оружие игроков — только смены
+  for (const p of players) {
+    p.w.sort((x, y) => x[0] - y[0]);
+    p.w = p.w.filter((x, k) => k === 0 || x[1] !== p.w[k - 1][1]);
+    p.z.sort((x, y) => x[0] - y[0]);
+    p.z = p.z.filter((x, k) => k === 0 || x[1] !== p.z[k - 1][1]);
+  }
   const weapons = [];
   let cur = null;
   held.forEach((w, i) => { if (w && w !== cur) { weapons.push([i, w]); cur = w; } });
@@ -101,6 +113,42 @@ function clipData(file, a, b, me) {
   const shots = parseEvent(file, "weapon_fire", [], []).filter((r) => inRange(r) && !NOT_GUN.test(r.weapon || ""))
     .map((r) => [r.tick, String(r.user_steamid)]);
   return { step: STEP, start, offset, players, weapons, kills, shots, zoom, nades };
+}
+
+// Весь матч: { rounds: [{ n, start, live, end, winner }], snaps: [{ tick, score: { 2, 3 }, names: { 2, 3 }, p: { id: [team, k, d, a, dmg, money, name] } }] }
+// start — конец прошлого раунда (видно закупку), live — конец фризтайма, end — конец раунда.
+// snaps — снимок счёта и таблицы на live каждого раунда и в конце матча (rounds.length + 1 штук).
+function match(file) {
+  const evTicks = (name, extra = []) => { try { return parseEvent(file, name, [], extra); } catch { return []; } };
+  const fe = new Map();
+  for (const e of evTicks("round_freeze_end", ["total_rounds_played"])) fe.set((e.total_rounds_played ?? 0) + 1, e.tick);
+  const list = [...fe.entries()].sort((a, b) => a[0] - b[0]);
+  const ends = evTicks("round_end").filter((e) => e.winner === "CT" || e.winner === "T" || e.winner === 2 || e.winner === 3).sort((a, b) => a.tick - b.tick);
+  const deaths = evTicks("player_death");
+  const lastTick = Math.max(0, ...evTicks("cs_win_panel_match").map((e) => e.tick), ...ends.map((e) => e.tick), ...deaths.map((d) => d.tick));
+  const rounds = [];
+  let prevEnd = 0;
+  list.forEach(([n, live], i) => {
+    const next = i + 1 < list.length ? list[i + 1][1] : lastTick + 64 * 6;
+    const e = ends.find((x) => x.tick > live && x.tick < next);
+    // разминка и перезапуски дают «раунды» без конца — пропускаем, если дальше есть настоящий с тем же номером
+    const end = e ? e.tick : Math.min(next - 1, lastTick + 64 * 3);
+    const w = e ? (e.winner === "CT" || e.winner === 3 ? 3 : 2) : null;
+    rounds.push({ n, start: Math.max(prevEnd, live - 64 * 20), live, end: Math.min(end + 64 * 4, next - 1), winner: w });
+    prevEnd = end + 64 * 4;
+  });
+  const snapTicks = [...rounds.map((r) => r.live), lastTick];
+  const rows = parseTicks(file, ["team_num", "team_rounds_total", "team_clan_name", "kills_total", "deaths_total", "assists_total", "damage_total", "balance", "name"], snapTicks);
+  const snaps = snapTicks.map((t) => ({ tick: t, score: { 2: 0, 3: 0 }, names: { 2: "", 3: "" }, p: {} }));
+  const at = new Map(snapTicks.map((t, i) => [t, snaps[i]]));
+  for (const r of rows) {
+    const s = at.get(r.tick);
+    if (!s || (r.team_num !== 2 && r.team_num !== 3) || !r.steamid || String(r.steamid) === "0") continue;
+    s.score[r.team_num] = r.team_rounds_total ?? 0;
+    if (r.team_clan_name) s.names[r.team_num] = String(r.team_clan_name);
+    s.p[String(r.steamid)] = [r.team_num, r.kills_total ?? 0, r.deaths_total ?? 0, r.assists_total ?? 0, r.damage_total ?? 0, r.balance ?? 0, r.name || ""];
+  }
+  return { rounds, snaps };
 }
 
 // «Рой»: путь игрока steamid во всех раундах матча, время — от конца фризтайма.
@@ -175,6 +223,7 @@ try {
   const out = args[0] === "--grenades"
     ? flights(args[1], Math.floor(Number(args[2])), Math.floor(Number(args[3])))
     : args[0] === "--swarm" ? swarm(args[1], args[2])
+    : args[0] === "--match" ? match(args[1])
     : clipData(...args);
   process.stdout.write(JSON.stringify(out));
 } catch (e) {

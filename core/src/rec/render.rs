@@ -261,7 +261,7 @@ fn media_size(ff: &Path, path: &Path) -> Option<(u32, u32)> {
 
 // Reel from clips with a short "slide sideways" transition (xfade smoothleft) and crossfaded audio.
 // The video is re-encoded (the transition makes new frames), so the encoder is the same as for clips.
-fn reel_with_transitions(ff: &Path, parts: &[PathBuf], dst: &Path, enc: Option<&str>, crf: u32) -> bool {
+fn reel_with_transitions(ff: &Path, parts: &[PathBuf], dst: &Path, enc: Option<&str>, crf: u32, on_progress: &dyn Fn(f64)) -> bool {
     let Some(durs) = parts.iter().map(|p| media_duration(ff, p)).collect::<Option<Vec<f64>>>() else { return false };
     if durs.iter().any(|d| *d <= REEL_XFADE * 2.0) { return false; }
     let mut g = String::new();
@@ -275,13 +275,25 @@ fn reel_with_transitions(ff: &Path, parts: &[PathBuf], dst: &Path, enc: Option<&
         a = format!("[xa{i}]");
     }
     g.pop();
+    let total = (durs.iter().sum::<f64>() - REEL_XFADE * (parts.len() - 1) as f64).max(1.0);
     let mut cmd = Command::new(ff);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    // -progress: "out_time_us=..." lines on stdout, so the bar moves during the (long) re-encode
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y"]);
     for p in parts { cmd.arg("-i").arg(p); }
     cmd.arg("-filter_complex").arg(&g).args(["-map", &v, "-map", &a]).args(codec_args(enc, crf))
-        .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]).arg(dst);
+        .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]).arg(dst)
+        .stdout(std::process::Stdio::piped());
     no_window(&mut cmd);
-    cmd.status().map(|s| s.success()).unwrap_or(false) && dst.exists()
+    let Ok(mut child) = cmd.spawn() else { return false };
+    if let Some(out) = child.stdout.take() {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+                on_progress((us / 1e6 / total).clamp(0.0, 1.0));
+            }
+        }
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false) && dst.exists()
 }
 
 // Merges finished clips into one reel: they share codecs, resolution and fps
@@ -301,6 +313,20 @@ fn concat_clips(ff: &Path, parts: &[PathBuf], dst: &Path, list: &Path) -> bool {
     ok
 }
 fn default_start_key() -> String { "f10".into() }
+
+// A file name not given out yet in this render and not on disk: "R07 3K (2).mp4" for the second one
+fn unique_name(dst: PathBuf, names: &mut HashSet<PathBuf>) -> PathBuf {
+    let stem = dst.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = dst.extension().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let mut out = dst.clone();
+    let mut k = 2;
+    while names.contains(&out) || out.exists() {
+        out = dst.with_file_name(format!("{stem} ({k}).{ext}"));
+        k += 1;
+    }
+    names.insert(out.clone());
+    out
+}
 
 // Consecutive finished clips of one piece group (Clip::group) as index ranges.
 // A clip without a group is a range of one.
@@ -910,8 +936,11 @@ fn build_cfg(j: &Job, rec_fps: u32, work: &Path, cfg_dir: &Path) -> (String, Str
     let mut per_demo = format!("spec_show_xray {}\n", j.xray as u8);
         // with our own HUD the game HUD is hidden too: the killfeed stays, the rest is drawn over the video
     per_demo += &format!("cl_draw_only_deathnotices {}\n", (j.hud == "killfeed" || j.hud == "match") as u8);
-        // "As in game": the HUD of whoever we spectate, as they saw it (once, the hooks survive playdemo)
-    if j.hud == "game" { per_demo += "mirv_pov true\n"; }
+        // "As in game": the HUD of whoever we spectate, as they saw it. Off and on again after every
+        // playdemo: "true" does nothing while already on, and the new map brings the spectator panel back.
+        // Parts without 16384: the hook would force voice chat to the watched player's team every frame,
+        // over the voice chosen in the app (res/pov/README.md)
+    if j.hud == "game" { per_demo += "mirv_pov_parts 16383\nmirv_pov false\nmirv_pov true\n"; }
     // demoui is a toggle: the panel is open when the demo starts, one command closes it.
     if j.hide_demo_ui { per_demo += "demoui\n"; }
     c += &per_demo;
@@ -1566,10 +1595,16 @@ pub fn start_render(app: super::host::Sink, mut job: Job) -> Result<(), String> 
         let mut done_clips: Vec<crate::rec::toast::ToastClip> = Vec::new();
         // for each finished clip: (piece group, round, kills), to merge the pieces of one moment
         let mut done_info: Vec<(Option<u32>, u32, usize)> = Vec::new();
+        // file names given out in this render: in a reel from several demos two moments can share
+        // round and kills ("R07 3K"), and the later one used to overwrite the earlier
+        let mut names: HashSet<PathBuf> = HashSet::new();
         let mut compare: Vec<CompareItem> = Vec::new();
         let _ = fs::remove_file(cache.join("compare.json"));
         // progress: 70% recording (by tick marks from console.log), 30% assembly (by ffmpeg)
-        let emit = |rec: f64, enc: f64| { let _ = super::host::emit(&app, "render-progress", ((0.7 * rec + 0.3 * enc) * 100.0) as f32); };
+        // the final reel with transitions re-encodes everything and takes minutes: it gets its own share
+        // of the bar, otherwise the bar sat at 100% the whole time
+        let fin = if job.merge && total >= 2 && job.parts_dir.is_none() { 0.12 } else { 0.0 };
+        let emit = |rec: f64, enc: f64| { let _ = super::host::emit(&app, "render-progress", ((0.7 * rec + 0.3 * enc) * (1.0 - fin) * 100.0) as f32); };
         let mut rec = 0.0;
         // a recording without video: which take folder and since when (see the check in the loop)
         let mut no_video: Option<(PathBuf, Instant)> = None;
@@ -1586,10 +1621,14 @@ pub fn start_render(app: super::host::Sink, mut job: Job) -> Result<(), String> 
             thread::spawn(move || {
                 let total = clips.len();
                 let mut done_at: Option<Instant> = None;
+                // every take folder that has shown up: finished ones move to the cache right away,
+                // so counting the folders present made the clip number jump between 1 and 2
+                let mut seen: HashSet<PathBuf> = HashSet::new();
                 while !stop.load(Ordering::SeqCst) {
                     let tail = log_tail(&log).unwrap_or_default();
                     let tick = last_progress_tick(&tail);
-                    let n = takes(&work).len();
+                    seen.extend(takes(&work));
+                    let n = seen.len();
                     let finished = recording_finished(&tail, total);
                     if finished { done_at.get_or_insert_with(Instant::now); }
                         // "recording done" stays up five seconds, after that the game can be minimized and the hint isn't needed
@@ -1656,7 +1695,8 @@ pub fn start_render(app: super::host::Sink, mut job: Job) -> Result<(), String> 
             }
             let tail = log_tail(&console_log).unwrap_or_default();
             rec = if recording_finished(&tail, total) { 1.0 }
-                else { f64::max(rec, recorded_fraction(&job.clips, last_progress_tick(&tail), dirs.len())) };
+                // recordings started so far: processed ones plus those still in the temp folder
+                else { f64::max(rec, recorded_fraction(&job.clips, last_progress_tick(&tail), handled.len() + dirs.iter().filter(|d| !handled.contains(*d)).count())) };
             for (pos, d) in dirs.iter().enumerate() {
                 if handled.contains(d) { continue; }
                     // clip number is how many recordings were processed: finished take folders move to the cache,
@@ -1682,6 +1722,7 @@ pub fn start_render(app: super::host::Sink, mut job: Job) -> Result<(), String> 
                         (r, k) => format!("{prefix} R{r:02} {k}K.mp4"),
                     }),
                 };
+                let dst = if job.parts_dir.is_some() { dst } else { unique_name(dst, &mut names) };
                                 // Raw footage is deleted only after a successful merge, otherwise it stays so the recording isn't lost
                 let hud_dir = work.join(format!("hud_{i}"));
                 let hud = (job.hud == "match" || job.keys).then_some(hud_dir.as_path());
@@ -1806,6 +1847,7 @@ pub fn start_render(app: super::host::Sink, mut job: Job) -> Result<(), String> 
                 let (_, round, _) = done_info[r.start];
                 let kills: usize = done_info[r.clone()].iter().map(|x| x.2).sum();
                 let dst = out.join(if kills > 0 { format!("{prefix} R{round:02} {kills}K.mp4") } else { format!("{prefix} R{round:02}.mp4") });
+                let dst = unique_name(dst, &mut names);
                 if concat_clips(&ff, &parts, &dst, &cache.join("group.ffconcat")) {
                     for p in &parts { let _ = fs::remove_file(p); }
                         // "Before / after" compares the recording with a single clip, and the pieces are gone now
@@ -1827,8 +1869,9 @@ pub fn start_render(app: super::host::Sink, mut job: Job) -> Result<(), String> 
             let parts: Vec<PathBuf> = done_clips.iter().map(|c| PathBuf::from(&c.path)).collect();
             let reel = out.join(format!("{prefix} reel {} clips.mp4", parts.len()));
             // with a transition; if that fails (say, the GPU refused to encode) a plain merge
-            let made_reel = reel_with_transitions(&ff, &parts, &reel, job.gpu_encoder.as_deref(), job.crf)
-                || reel_with_transitions(&ff, &parts, &reel, None, job.crf)
+            let reel_progress = |f: f64| { let _ = super::host::emit(&app, "render-progress", (((1.0 - fin) + fin * f) * 100.0) as f32); };
+            let made_reel = reel_with_transitions(&ff, &parts, &reel, job.gpu_encoder.as_deref(), job.crf, &reel_progress)
+                || reel_with_transitions(&ff, &parts, &reel, None, job.crf, &reel_progress)
                 || concat_clips(&ff, &parts, &reel, &cache.join("reel.ffconcat"));
             if made_reel {
                 if !job.keep_parts {
@@ -2013,6 +2056,18 @@ mod replay_voice_tests {
 #[cfg(test)]
 mod group_tests {
     use super::*;
+
+    #[test]
+    fn same_round_and_kills_get_separate_files() {
+        let dir = std::env::temp_dir().join("cf_unique_name_test_none");
+        let mut names = HashSet::new();
+        let a = unique_name(dir.join("x R07 3K.mp4"), &mut names);
+        let b = unique_name(dir.join("x R07 3K.mp4"), &mut names);
+        let c = unique_name(dir.join("x R07 3K.mp4"), &mut names);
+        assert_eq!(a, dir.join("x R07 3K.mp4"));
+        assert_eq!(b, dir.join("x R07 3K (2).mp4"));
+        assert_eq!(c, dir.join("x R07 3K (3).mp4"));
+    }
 
     #[test]
     fn runs_join_only_consecutive_parts_of_one_group() {

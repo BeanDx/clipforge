@@ -2,7 +2,7 @@
 // core::skins), the skin catalog with images, and the skin picker.
 // The choice is stored per demo and player (core::skincat); skins are swapped at render time.
 use crate::{App, H, Msg, blocking, ca, col, fade, mix, white};
-use crate::{ACC, DIM, LINE, LINE_HI, MONO, MONO_B, TEXT, UI_M};
+use crate::{ACC, DIM, LINE, LINE_HI, MONO, MONO_B, TEXT, UI_M, WARN};
 use clipforge_core::skincat::{self, Catalog, Choice, Chosen, Skin};
 use clipforge_core::skins::{Item, Scan};
 use iced::widget::{Space, column, container, image, mouse_area, opaque, row, scrollable, slider, space, text, text_input};
@@ -19,6 +19,8 @@ const HV_KEEP: u32 = 900;
 const HV_APPLY: u32 = 901;
 const HV_X: u32 = 902;
 const HV_SCAN: u32 = 903;
+const HV_ALL: u32 = 904;
+const HV_TGT: u32 = 3000; // +i
 
 /// What the picker is changing
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +46,10 @@ pub enum SkMsg {
     Keep,
     Close,
     Reset(Kind),
+    /// switch to another demo of the render: "demo|player"
+    Target(String),
+    /// the current knife choice goes to every demo of the render
+    KnifeAll,
 }
 
 pub struct Picker {
@@ -72,6 +78,25 @@ pub struct SkUi {
     pub picker: Option<Picker>,
     /// images: None while downloading or if it failed
     imgs: HashMap<String, Option<image::Handle>>,
+    /// which demo of the render is being edited ("demo|player"); None: the first one
+    target: Option<String>,
+    /// skins replaced across all demos of the render (for the step summary)
+    pub total: usize,
+}
+
+/// A demo of the render whose skins can be changed
+struct SkTarget {
+    path: String,
+    player: String,
+    ranges: Vec<(u32, u32)>,
+    map: String,
+    open: bool,
+}
+
+impl SkTarget {
+    fn key(&self) -> String {
+        format!("{}|{}", self.path, self.player)
+    }
 }
 
 fn strip_class(c: &str) -> String {
@@ -79,9 +104,32 @@ fn strip_class(c: &str) -> String {
 }
 
 impl App {
+    /// Every demo of the render: the open one (if moments are picked in it), then the reel's.
+    /// Skins are kept per demo and player, and the render repaints each demo with its own choice
+    fn sk_targets(&self) -> Vec<SkTarget> {
+        let mut v: Vec<SkTarget> = Vec::new();
+        if let Some((path, player, ranges)) = self.demo.skin_target() {
+            v.push(SkTarget { path, player, ranges, map: self.demo_map(), open: true });
+        }
+        for e in self.demo.others() {
+            let r = (e.clip.start.max(0) as u32, e.clip.end.max(0) as u32);
+            match v.iter_mut().find(|t| t.path == e.demo && t.player == e.clip.steamid) {
+                Some(t) => t.ranges.push(r),
+                None => v.push(SkTarget { path: e.demo.clone(), player: e.clip.steamid.clone(), ranges: vec![r], map: e.map.clone(), open: false }),
+            }
+        }
+        v
+    }
+
+    fn sk_target(&self) -> Option<SkTarget> {
+        let mut ts = self.sk_targets();
+        let i = self.sk.target.as_ref().and_then(|k| ts.iter().position(|t| &t.key() == k)).unwrap_or(0);
+        (i < ts.len()).then(|| ts.swap_remove(i))
+    }
+
     /// Keys for the current demo: (demo|player, demo|player|clips) and the clips to parse
     fn sk_keys(&self) -> Option<(String, String, String, String, Vec<(u32, u32)>)> {
-        let (path, player, ranges) = self.demo.skin_target()?;
+        let SkTarget { path, player, ranges, .. } = self.sk_target()?;
         let k = format!("{path}|{player}");
         let rk = format!("{k}|{}", ranges.iter().map(|r| format!("{}-{}", r.0, r.1)).collect::<Vec<_>>().join(","));
         Some((path, player, k, rk, ranges))
@@ -97,13 +145,17 @@ impl App {
         if self.wz_step() != 5 {
             return Task::none();
         }
-        let Some((path, player, k, rk, ranges)) = self.sk_keys() else { return Task::none() };
+        let Some((path, player, k, rk, ranges)) = self.sk_keys() else {
+            self.sk.total = 0;
+            return Task::none();
+        };
         let mut tasks = Vec::new();
         if self.sk.key != k {
             self.sk.choice = skincat::choice(&path, &player);
             self.sk.key = k;
             self.sk.picker = None;
         }
+        self.sk_recount();
         if self.sk.cat.is_none() && !self.sk.cat_busy {
             self.sk.cat_busy = true;
             self.sk.cat_err = None;
@@ -147,10 +199,17 @@ impl App {
         cat.by_weapon.get(&p.def).map(|v| v.iter().filter(|s| q.is_empty() || s.name.to_lowercase().contains(&q)).collect()).unwrap_or_default()
     }
 
-    fn sk_save(&self) {
+    fn sk_save(&mut self) {
         if let Some((path, player, ..)) = self.sk_keys() {
             let _ = skincat::save_choice(&path, &player, &self.sk.choice);
         }
+        self.sk_recount();
+    }
+
+    /// Replaced skins over all demos of the render (saved choices; the current one from memory)
+    fn sk_recount(&mut self) {
+        let cur = self.sk_keys().map(|k| k.2);
+        self.sk.total = self.sk_targets().iter().map(|t| if Some(t.key()) == cur { self.sk.choice.count() } else { skincat::choice(&t.path, &t.player).count() }).sum();
     }
 
     /// Item skin in the demo (like origOf)
@@ -300,6 +359,22 @@ impl App {
                 return Task::batch(self.sk_want_imgs());
             }
             SkMsg::Close => self.sk.picker = None,
+            SkMsg::Target(k) => {
+                self.sk.target = Some(k);
+                self.sk.picker = None;
+                self.sk.err = None;
+                return self.sk_sync();
+            }
+            SkMsg::KnifeAll => {
+                let Some(knife) = self.sk.choice.knife else { return Task::none() };
+                let cur = self.sk_keys().map(|k| k.2);
+                for t in self.sk_targets().into_iter().filter(|t| Some(t.key()) != cur) {
+                    let mut c = skincat::choice(&t.path, &t.player);
+                    c.knife = Some(knife);
+                    let _ = skincat::save_choice(&t.path, &t.player, &c);
+                }
+                self.sk_recount();
+            }
             SkMsg::Reset(kind) => self.set_choice(kind, None),
         }
         Task::none()
@@ -343,6 +418,17 @@ impl App {
                 ..Default::default()
             })
             .into()
+    }
+
+    /// Demo chip: the current one is highlighted
+    fn target_chip<'a>(&self, id: H, label: String, active: bool, msg: Msg) -> Element<'a, Msg> {
+        let h = self.hv(id);
+        let b = container(text(label).font(UI_M).size(12.5).color(if active { Color::WHITE } else { mix(col(DIM), col(TEXT), h) }).wrapping(text::Wrapping::None)).padding([6, 12]).style(move |_| container::Style {
+            background: Some(Background::Color(if active { ca(ACC, 0.18) } else { white(0.03 + 0.04 * h) })),
+            border: Border { color: if active { ca(ACC, 0.7) } else { mix(col(LINE_HI), ca(ACC, 0.6), h) }, width: 1.0, radius: 9.0.into() },
+            ..Default::default()
+        });
+        mouse_area(b).on_enter(Msg::Hover(id, true)).on_exit(Msg::Hover(id, false)).on_press(msg).interaction(mouse::Interaction::Pointer).into()
     }
 
     fn sk_chip<'a>(&self, id: H, label: &'a str, on: bool, msg: Msg) -> Element<'a, Msg> {
@@ -399,12 +485,34 @@ impl App {
     }
 
     pub(crate) fn skins_step(&self) -> Element<'_, Msg> {
-        let sum = if self.sk.choice.is_empty() { t!("as in demo").to_string() } else { t!("replaced: {n}", n = self.sk.choice.count()) };
+        let sum = if self.sk.total == 0 { t!("as in demo").to_string() } else { t!("replaced: {n}", n = self.sk.total) };
         let intro = text(t!("Which weapons the player holds in the picked clips: only what ends up on screen is worth changing. The knife and gloves are always available. Skins change only in the recording, the demo stays as it was.")).size(12.5).color(col(DIM));
         let mut body = column![intro].spacing(12);
+        let targets = self.sk_targets();
+        if targets.len() > 1 {
+            let cur = self.sk_target().map(|t| t.key());
+            let mut chips = row![].spacing(8);
+            for (i, t) in targets.iter().enumerate() {
+                let k = t.key();
+                let n = if Some(&k) == cur.as_ref() { self.sk.choice.count() } else { skincat::choice(&t.path, &t.player).count() };
+                let mut label = if t.map.is_empty() { "demo".to_string() } else { crate::home::map_name(&t.map) };
+                label += &format!(" · {}", clipforge_core::i18n::plural(t.ranges.len() as u64, "{n} moment", "{n} moments"));
+                if t.open { label += &format!(" · {}", t!("open demo")); }
+                if n > 0 { label += " ★"; }
+                chips = chips.push(self.target_chip(H::Sk(HV_TGT + i as u32), label, Some(&k) == cur.as_ref(), Msg::Skin(SkMsg::Target(k))));
+            }
+            body = body.push(column![
+                text(t!("Skins are kept for each demo of the render. Pick a demo:")).size(12.5).color(col(DIM)),
+                iced::widget::scrollable(chips).direction(iced::widget::scrollable::Direction::Horizontal(iced::widget::scrollable::Scrollbar::new().width(4).scroller_width(4))),
+            ].spacing(8));
+            if self.sk.choice.knife.is_some() {
+                body = body.push(row![self.sk_chip(H::Sk(HV_ALL), t!("This knife in every demo of the render"), true, Msg::Skin(SkMsg::KnifeAll))]);
+            }
+        }
         let busy = self.sk.scanning.is_some();
         match (self.sk_scan(), &self.sk.cat) {
             _ if busy => body = body.push(status(t!("Parsing the demo: looking for weapons in the clips..."))),
+            (None, _) if targets.is_empty() => body = body.push(text(t!("No moments are picked: nothing to look for weapons in.")).size(12.5).color(col(WARN))),
             (None, _) => {
                 if let Some(e) = &self.sk.err {
                     body = body.push(text(e.clone()).font(MONO).size(12).color(col(0xff6b81)));

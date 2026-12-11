@@ -78,7 +78,9 @@ impl App {
         // a reel: other demos' moments first, then what's picked in the open one
         let mut sources = job::Source::from_reel(&self.demo.others());
         if let Some((parsed, player, rounds)) = self.demo.render_target() {
-            sources.push(job::Source::of(&parsed, &player, &rounds, self.sk.choice.clone()).ok()?);
+            // the saved choice: the Skins step may be showing another demo of the reel right now
+            let choice = clipforge_core::skincat::choice(&parsed.path, &player);
+            sources.push(job::Source::of(&parsed, &player, &rounds, choice).ok()?);
         }
         if sources.is_empty() {
             return None;
