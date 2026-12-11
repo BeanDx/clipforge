@@ -25,6 +25,25 @@ const MESH_MASK: &str = "CBodyComponent.m_skeletonInstance.m_modelState.m_MeshGr
 const BODYGROUP_0: &str = "CBodyComponent.m_skeletonInstance.m_modelState.m_nBodyGroupChoices.0000";
 const BODYGROUP_1: &str = "CBodyComponent.m_skeletonInstance.m_modelState.m_nBodyGroupChoices.0001";
 
+// Weapon models have two bodies: the CS2 one (bodygroup 0 = 0, mask bit 0) and the legacy one
+// (1, bit 1) that old skins are drawn on. The server picks it by the skin, so a swapped skin
+// needs the body switched too, or its texture lands in the wrong places. Knives have one body.
+fn legacy_body_fields(e: &Entity, paint: u32) -> Vec<(String, FieldValue)> {
+    if is_knife(e.class().name()) { return Vec::new(); }
+    let legacy = u16::try_from(paint).is_ok_and(|p| crate::skins_legacy::LEGACY_PAINTS.binary_search(&p).is_ok());
+    let mut out = Vec::new();
+    if let Ok(FieldValue::Unsigned64(mask)) = e.get_property(MESH_MASK) {
+        let (from, to) = if legacy { (1u64, 2u64) } else { (2, 1) };
+        if mask & from != 0 && mask & to == 0 {
+            out.push((MESH_MASK.to_string(), FieldValue::Unsigned64(mask & !from | to)));
+        }
+    }
+    if prop_u32(e, BODYGROUP_0).is_some_and(|b| b != legacy as u32) {
+        out.push((BODYGROUP_0.to_string(), FieldValue::Signed32(legacy as i32)));
+    }
+    out
+}
+
 // Where an agent model keeps its gloves: a bodygroup with two meshes, the default gloves and
 // none (econ gloves are a separate model). Seen in demos: models with two bodygroups of meshes
 // have the gloves second (bodygroup 1, mask bits 2-3), models with one have them first
@@ -587,6 +606,7 @@ impl Painter {
             for (name, v) in fallback {
                 if e.get_property(name).is_ok_and(|cur| *cur != v) { out.push((name.to_string(), v)); }
             }
+            out.extend(legacy_body_fields(e, f.paint));
         }
         out
     }
@@ -800,6 +820,68 @@ mod tests {
             assert!(id != 0 && init);
             assert_eq!(mask & glove_bodygroup(mask).1, 0, "default gloves mesh still on: mask {mask}");
             assert_eq!(bodygroup, 1, "mask {mask}");
+        }
+    }
+
+
+    #[derive(Default)]
+    struct BodyCheck {
+        // (paint, mesh mask, bodygroup 0) of the player's weapon in hand
+        seen: Vec<(u32, u64, u32)>,
+    }
+    impl Observer for BodyCheck {
+        fn interests(&self) -> Interests {
+            Interests::TICK_END | Interests::ENTITY_STATE
+        }
+        fn on_tick_end(&mut self, ctx: &Context) -> ObserverResult {
+            if ctx.tick() % 256 != 0 { return Ok(()); }
+            let Some(pi) = pawn_index(ctx, PLAYER) else { return Ok(()) };
+            let Ok(p) = ctx.entities().get_by_index(pi as usize) else { return Ok(()) };
+            let Some(wh) = prop_u32(p, "m_pWeaponServices.m_hActiveWeapon") else { return Ok(()) };
+            let Ok(w) = ctx.entities().get_by_index((wh & HANDLE_INDEX) as usize) else { return Ok(()) };
+            if is_knife(w.class().name()) { return Ok(()); }
+            let Some(f) = read_finish(w, ITEM_ATTRS) else { return Ok(()) };
+            let mask = match w.get_property(MESH_MASK) { Ok(FieldValue::Unsigned64(m)) => *m, _ => 0 };
+            self.seen.push((f.paint, mask, prop_u32(w, BODYGROUP_0).unwrap_or(9)));
+            Ok(())
+        }
+    }
+
+    // Old skins are drawn on the legacy body of the weapon model, new ones on the CS2 body:
+    // the swapped skin brings its body along, both ways (the player's Glock is the legacy Moonrise).
+    #[test]
+    fn swapped_skin_picks_its_body() {
+        if !std::path::Path::new(DEMO).exists() {
+            eprintln!("skipped: no test demo at {DEMO}");
+            return;
+        }
+        let out = std::env::temp_dir().join("fraglight_body_test.dem");
+        let out_s = out.to_string_lossy().to_string();
+        let fin = |paint| Finish { paint, seed: 1, wear: 0.05 };
+        // Glock: legacy -> CS2 body; AK-47, AWP, M4A1-S, USP-S, Deagle: -> legacy body
+        let weapons = [("4", 1208), ("7", 836), ("9", 344), ("60", 1130), ("61", 1040), ("1", 1006)]
+            .into_iter()
+            .map(|(d, p)| (d.to_string(), fin(p)))
+            .collect();
+        let plan = Plan { weapons, ..Default::default() };
+        rewrite_skins(DEMO.into(), out_s.clone(), PLAYER.to_string(), vec![(0, u32::MAX)], plan).unwrap();
+        let seen = big_stack(move || {
+            let mut parser = Parser::from_reader(BufReader::new(File::open(&out_s).unwrap())).unwrap();
+            let b = parser.register_observer::<BodyCheck>();
+            parser.run_to_end().unwrap();
+            let seen = std::mem::take(&mut b.borrow_mut().seen);
+            Ok(seen)
+        })
+        .unwrap();
+        let _ = std::fs::remove_file(&out);
+        let legacy = |p: u32| crate::skins_legacy::LEGACY_PAINTS.binary_search(&(p as u16)).is_ok();
+        assert!(seen.iter().any(|s| s.0 == 1208), "no swapped Glock seen");
+        assert!(seen.iter().any(|s| s.0 != 1208 && [836, 344, 1130, 1040, 1006].contains(&s.0)), "no swapped legacy skin seen");
+        // only the swapped ones: the game itself leaves a few old skins on the CS2 body
+        for (paint, mask, body) in seen.into_iter().filter(|s| [1208, 836, 344, 1130, 1040, 1006].contains(&s.0)) {
+            let want = legacy(paint) as u32;
+            assert_eq!(body, want, "paint {paint}");
+            assert_eq!(mask & 3, 1 << want, "paint {paint}: mask {mask}");
         }
     }
 
