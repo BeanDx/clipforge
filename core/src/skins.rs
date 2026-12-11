@@ -1,9 +1,10 @@
 // Skins by rewriting a copy of the .dem: nothing is injected into the game, the original isn't changed.
 //
 // In a CS2 demo an item's skin lives in its attributes: 6 = paint kit, 7 = seed, 8 = wear.
-// (m_AttributeManager.m_Item.m_NetworkedDynamicAttributes.m_Attributes.NNNN). source2-demo
-// can replace values of fields already written, but not add new ones. So only items that already
-// have a skin in the demo can be changed: default finishes have no attributes.
+// (m_AttributeManager.m_Item.m_NetworkedDynamicAttributes.m_Attributes.NNNN). Items that already
+// have a skin get those values replaced. Default finishes (stock knife, stock guns) have no
+// attributes at all: for them the attributes are appended to the item's attribute vector when the
+// entity is created (source2-demo's writer re-encodes that entity's field list, see add_entity_fields).
 use serde::{Deserialize, Serialize};
 use source2_demo::prelude::*;
 use source2_demo::proto::{c_demo_string_tables::ItemsT, CDemoStringTables};
@@ -14,12 +15,17 @@ use std::io::{BufReader, BufWriter};
 use std::thread;
 
 const ITEM_ATTRS: &str = "m_AttributeManager.m_Item.m_NetworkedDynamicAttributes.m_Attributes.";
+// the attribute vector itself: its value is the number of attributes
 const ITEM_DEF: &str = "m_AttributeManager.m_Item.m_iItemDefinitionIndex";
 const GLOVE_ATTRS: &str = "m_EconGloves.m_NetworkedDynamicAttributes.m_Attributes.";
 const GLOVE_DEF: &str = "m_EconGloves.m_iItemDefinitionIndex";
+// the client re-applies the gloves when this counter changes
+const GLOVES_CHANGED: &str = "m_nEconGlovesChanged";
 const ATTR_PAINT: u16 = 6;
 const ATTR_SEED: u16 = 7;
 const ATTR_WEAR: u16 = 8;
+// fields of one attribute slot, as the game sends them for a real skin
+const ATTR_FIELDS: [&str; 5] = ["m_iAttributeDefinitionIndex", "m_iRawValue32", "m_flInitialValue", "m_nRefundableCurrency", "m_bSetBonus"];
 // The entity index is the low 14 bits of a network handle
 const HANDLE_INDEX: u32 = 0x3FFF;
 
@@ -142,6 +148,38 @@ fn murmur64b(data: &[u8], seed: u64) -> u64 {
     ((h1 as u64) << 32) | h2 as u64
 }
 
+// Attribute fields that make the item carry this finish: values of the paint/seed/wear slots that
+// differ, and new slots (plus the new vector size) for the ones the item doesn't have at all.
+// Empty once the item already has the finish.
+fn finish_fields(e: &Entity, attrs: &str, f: &Finish) -> Vec<(String, FieldValue)> {
+    let vector = attrs.trim_end_matches('.');
+    let count = prop_u32(e, vector).unwrap_or(0);
+    let want = [(ATTR_PAINT, f.paint as f32), (ATTR_SEED, f.seed as f32), (ATTR_WEAR, f.wear)];
+    let mut out = Vec::new();
+    let mut have = HashSet::new();
+    for i in 0..count {
+        let Some(def) = prop_u32(e, &format!("{attrs}{i:04}.m_iAttributeDefinitionIndex")) else { continue };
+        let Some(&(_, v)) = want.iter().find(|(d, _)| *d as u32 == def) else { continue };
+        have.insert(def as u16);
+        let raw = e.get_property(&format!("{attrs}{i:04}.m_iRawValue32")).ok().and_then(as_f32);
+        if raw != Some(v) {
+            out.push((format!("{attrs}{i:04}.m_iRawValue32"), FieldValue::Float(v)));
+            out.push((format!("{attrs}{i:04}.m_flInitialValue"), FieldValue::Float(v)));
+        }
+    }
+    let mut n = count;
+    for (def, v) in want {
+        if have.contains(&def) { continue; }
+        let values = [FieldValue::Unsigned16(def), FieldValue::Float(v), FieldValue::Float(v), FieldValue::Signed32(0), FieldValue::Boolean(false)];
+        for (field, value) in ATTR_FIELDS.iter().zip(values) {
+            out.push((format!("{attrs}{n:04}.{field}"), value));
+        }
+        n += 1;
+    }
+    if n != count { out.push((vector.to_string(), FieldValue::Unsigned32(n))); }
+    out
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 pub struct GlovesPlan {
     pub def: u16,
@@ -235,7 +273,7 @@ struct Scanner {
     weapons: BTreeMap<u16, Item>,
     knives: BTreeMap<u16, Item>,
     gloves: Option<Item>,
-    // skinned instances the player held in the clips (guns and knives), those are what we change
+    // instances the player held in the clips (guns and knives), those are what we change
     weapon_ids: HashMap<ItemId, u16>,
     // (weapon, paint kit) of what the player held: used to recognize the skin in the class baseline
     held_paints: HashSet<(u16, u32)>,
@@ -257,10 +295,9 @@ impl Observer for Scanner {
             if let Ok(w) = ctx.entities().get_by_index((h & HANDLE_INDEX) as usize) {
                 if is_weapon(w.class().name()) && !is_knife(w.class().name()) {
                     if let Some(item) = item_of(w) {
-                        if let Some(f) = item.finish {
-                            for id in item_ids(w) { self.weapon_ids.insert(id, item.def); }
-                            self.held_paints.insert((item.def, f.paint));
-                        }
+            // stock instances too: their skin attributes get added
+                        for id in item_ids(w) { self.weapon_ids.insert(id, item.def); }
+                        if let Some(f) = item.finish { self.held_paints.insert((item.def, f.paint)); }
             // prefer the skinned one if the player held both a default and a skinned instance
                         let better = self.weapons.get(&item.def).is_none_or(|old| old.finish.is_none());
                         if better { self.weapons.insert(item.def, item); }
@@ -353,6 +390,25 @@ impl Painter {
             .is_some_and(|c| matches!(c.get_property("m_steamID"), Ok(FieldValue::Unsigned64(id)) if *id == self.steamid))
     }
 
+    // What to do with a gun or knife: (original index, new model index, finish), None if nothing
+    fn weapon_target(&self, e: &Entity) -> Option<(u16, Option<u16>, Option<Finish>)> {
+        let cur = prop_u32(e, ITEM_DEF)? as u16;
+        // original item model: after the swap the state holds the new index,
+        // so for knives we remember the original index per instance
+        if is_knife(e.class().name()) {
+            let orig = self.orig_def.get(&e.handle()).copied().unwrap_or(cur);
+            let k = self.plan.knife?;
+            Some((orig, (k.def != orig).then_some(k.def), k.finish))
+        } else {
+            Some((cur, None, Some(*self.plan.weapons.get(&cur.to_string())?)))
+        }
+    }
+
+    // a real (not baseline) instance the player held, or with the player's own skin
+    fn is_mine(&self, e: &Entity) -> bool {
+        item_ids(e).iter().any(|id| self.weapon_ids.contains_key(id)) || owned_skin(e, self.steamid)
+    }
+
     fn finish_field(e: &Entity, attrs: &str, rest: &str, f: &Finish) -> Option<FieldValue> {
         let (slot, field) = rest.split_once('.')?;
         if field != "m_iRawValue32" && field != "m_flInitialValue" { return None; }
@@ -442,17 +498,7 @@ impl DemoRewriter for Painter {
         } else {
             let (is_def, is_model, is_sub, rest) = (name == ITEM_DEF, name == MODEL_FIELD, name == SUBCLASS_FIELD, name.strip_prefix(ITEM_ATTRS));
             if !is_def && !is_model && !is_sub && rest.is_none() { return None; }
-            let knife = is_knife(class);
-        // original item model: after the swap the state holds the new index,
-        // so for knives we remember the original index per instance
-            let cur = prop_u32(e, ITEM_DEF)? as u16;
-            let orig = if knife { self.orig_def.get(&e.handle()).copied().unwrap_or(cur) } else { cur };
-            let (swap, f) = if knife {
-                let k = self.plan.knife?;
-                ((k.def != orig).then_some(k.def), k.finish)
-            } else {
-                (None, self.plan.weapons.get(&orig.to_string()).copied())
-            };
+            let (orig, swap, f) = self.weapon_target(e)?;
             if swap.is_none() && f.is_none() { return None; }
         // the demo doesn't send values equal to the class baseline, so such a weapon's skin lives
         // only in the baseline (entity index 0). Rewrite it if it's the same skin the player held
@@ -462,7 +508,7 @@ impl DemoRewriter for Painter {
             let mine = if baseline {
                 read_finish(e, ITEM_ATTRS).is_some_and(|c| self.held_paints.contains(&(orig, c.paint)) || f.is_some_and(|f| f.paint == c.paint))
             } else {
-                item_ids(e).iter().any(|id| self.weapon_ids.contains_key(id)) || owned_skin(e, self.steamid)
+                self.is_mine(e)
             };
             if !mine { return None; }
             if is_def {
@@ -474,6 +520,67 @@ impl DemoRewriter for Painter {
             else { Self::finish_field(e, ITEM_ATTRS, rest?, f.as_ref()?) }
         };
         if out.is_some() { self.changed += 1; }
+        out
+    }
+
+        // Fields the update doesn't carry. Stock items have no skin attributes: add them. And a
+        // value equal to the class baseline isn't sent at all (the T knife's index, model and
+        // subclass match the CKnife baseline), so the swap adds those too. The replacements above
+        // already ran: a knife whose index came in this update holds the new one, orig_def the old.
+    fn add_entity_fields(&mut self, ctx: &Context, _: EntityEvents, e: &Entity) -> Vec<(String, FieldValue)> {
+        let baseline = e.index() == 0 && e.handle() == 0;
+        let class = e.class().name();
+        let out = if baseline {
+            Vec::new()
+        } else if class == "CCSPlayerPawn" {
+            self.glove_fields(ctx, e)
+        } else if is_weapon(class) {
+            self.weapon_fields(e)
+        } else {
+            Vec::new()
+        };
+        if !out.is_empty() { self.changed += 1; }
+        out
+    }
+}
+
+impl Painter {
+    fn weapon_fields(&mut self, e: &Entity) -> Vec<(String, FieldValue)> {
+        let Some((orig, swap, f)) = self.weapon_target(e) else { return Vec::new() };
+        if !self.is_mine(e) { return Vec::new(); }
+        let mut out = Vec::new();
+        if let Some(d) = swap {
+            let mut want = vec![(ITEM_DEF, FieldValue::Unsigned16(d)), (SUBCLASS_FIELD, FieldValue::Unsigned32(subclass_token(d)))];
+            if let Some(h) = knife_model_hash(d) { want.push((MODEL_FIELD, FieldValue::Unsigned64(h))); }
+            for (name, v) in want {
+                if e.get_property(name).ok() != Some(&v) { out.push((name.to_string(), v)); }
+            }
+            if !out.is_empty() { self.orig_def.insert(e.handle(), orig); }
+        }
+        if let Some(f) = f { out.extend(finish_fields(e, ITEM_ATTRS, &f)); }
+        out
+    }
+
+    // Gloves live on the pawn. Default gloves are an empty item (index 0, not initialized):
+    // it becomes the picked gloves; the change counter makes the client apply them.
+    fn glove_fields(&mut self, ctx: &Context, e: &Entity) -> Vec<(String, FieldValue)> {
+        let Some(g) = self.plan.gloves else { return Vec::new() };
+        if !self.is_player_pawn(ctx, e) { return Vec::new(); }
+        let mut out = Vec::new();
+        let def = prop_u32(e, GLOVE_DEF).unwrap_or(0) as u16;
+        if def != g.def {
+            out.push((GLOVE_DEF.to_string(), FieldValue::Unsigned16(g.def)));
+            if def == 0 {
+                out.push(("m_EconGloves.m_iEntityQuality".into(), FieldValue::Signed32(3)));
+                out.push(("m_EconGloves.m_iEntityLevel".into(), FieldValue::Unsigned32(1)));
+                out.push(("m_EconGloves.m_bInitialized".into(), FieldValue::Boolean(true)));
+            }
+        }
+        out.extend(finish_fields(e, GLOVE_ATTRS, &g.finish));
+        if !out.is_empty() {
+            let n = prop_u32(e, GLOVES_CHANGED).unwrap_or(0) as u8;
+            out.push((GLOVES_CHANGED.to_string(), FieldValue::Unsigned8(n.wrapping_add(1))));
+        }
         out
     }
 }
@@ -503,4 +610,76 @@ pub fn rewrite_skins(input: String, output: String, steamid: String, ranges: Vec
         let changed = p.borrow().changed;
         Ok(changed)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEMO: &str = "C:/Program Files (x86)/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo/replays/1-400c4463-8b99-475b-b8c3-099dce1fa881-1-1.dem";
+    const PLAYER: u64 = 76561199865595878;
+
+    #[derive(Default)]
+    struct KnifeCheck {
+        knives: Vec<(u16, Option<Finish>)>,
+        models: HashSet<(u64, u32)>,
+    }
+    impl Observer for KnifeCheck {
+        fn interests(&self) -> Interests {
+            Interests::TICK_END | Interests::ENTITY_STATE
+        }
+        fn on_tick_end(&mut self, ctx: &Context) -> ObserverResult {
+            if ctx.tick() % 256 != 0 { return Ok(()); }
+            let Some(pi) = pawn_index(ctx, PLAYER) else { return Ok(()) };
+            let Ok(pawn) = ctx.entities().get_by_index(pi as usize) else { return Ok(()) };
+            for i in 0..16 {
+                let Some(h) = prop_u32(pawn, &format!("m_pWeaponServices.m_hMyWeapons.{i:04}")) else { break };
+                let Ok(w) = ctx.entities().get_by_index((h & HANDLE_INDEX) as usize) else { continue };
+                if let Some(item) = item_of(w).filter(|_| is_knife(w.class().name())) {
+                    self.knives.push((item.def, item.finish));
+                    let model = w.get_property(MODEL_FIELD).ok().and_then(|v| if let FieldValue::Unsigned64(m) = v { Some(*m) } else { None });
+                    self.models.insert((model.unwrap_or(0), prop_u32(w, SUBCLASS_FIELD).unwrap_or(0)));
+                }
+            }
+            Ok(())
+        }
+    }
+
+    // The player's knife in this demo is the stock one, without any skin attributes:
+    // after the rewrite it has to be an M9 with paint, seed and wear added.
+    #[test]
+    fn stock_knife_gets_finish() {
+        if !std::path::Path::new(DEMO).exists() {
+            eprintln!("skipped: no test demo at {DEMO}");
+            return;
+        }
+        let out = std::env::temp_dir().join("fraglight_knife_test.dem");
+        let out_s = out.to_string_lossy().to_string();
+        let finish = Finish { paint: 418, seed: 1, wear: 0.025 };
+        let plan = Plan { knife: Some(KnifePlan { def: 508, finish: Some(finish) }), ..Default::default() };
+        let changed = rewrite_skins(DEMO.into(), out_s.clone(), PLAYER.to_string(), vec![(0, u32::MAX)], plan).unwrap();
+        assert!(changed > 0);
+
+        let (before, _) = big_stack(|| Ok(parse_knives(DEMO))).unwrap();
+        assert!(!before.is_empty() && before.iter().all(|(_, f)| f.is_none()), "test demo should have a stock knife");
+        let (after, models) = big_stack(move || Ok(parse_knives(&out_s))).unwrap();
+        // the T knife's index and model equal the CKnife baseline and aren't sent: added too
+        assert_eq!(models, HashSet::from([(knife_model_hash(508).unwrap(), subclass_token(508))]));
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(after.len(), before.len());
+        for (def, f) in after {
+            assert_eq!(def, 508);
+            let f = f.expect("knife has no finish after the rewrite");
+            assert_eq!((f.paint, f.seed), (418, 1));
+            assert!((f.wear - 0.025).abs() < 1e-6);
+        }
+    }
+
+    fn parse_knives(path: &str) -> (Vec<(u16, Option<Finish>)>, HashSet<(u64, u32)>) {
+        let mut parser = Parser::from_reader(BufReader::new(File::open(path).unwrap())).unwrap();
+        let k = parser.register_observer::<KnifeCheck>();
+        parser.run_to_end().unwrap();
+        let k = std::mem::take(&mut *k.borrow_mut());
+        (k.knives, k.models)
+    }
 }

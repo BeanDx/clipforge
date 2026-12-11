@@ -27,12 +27,34 @@ pub use rewriter::{
 const INSTANCE_BASELINE_TABLE: &str = "instancebaseline";
 const ENTITY_REWRITE_BUFFER_CAPACITY: usize = 8192;
 
+/// A bit range of the original entity data and what goes in its place.
 struct FieldReplacement {
-    serializer: Rc<Serializer>,
-    fp: FieldPath,
-    value: FieldValue,
     value_start: usize,
     value_end: usize,
+    kind: ReplacementKind,
+}
+
+enum ReplacementKind {
+    /// one value, re-encoded in place
+    Value {
+        serializer: Rc<Serializer>,
+        fp: FieldPath,
+        value: FieldValue,
+    },
+    /// the entity's whole field list (paths and values), when fields are added
+    Fields(FieldBlock),
+}
+
+struct FieldBlock {
+    serializer: Rc<Serializer>,
+    paths: Vec<FieldPath>,
+    values: Vec<BlockValue>,
+}
+
+enum BlockValue {
+    /// bits of the original value
+    Original(usize, usize),
+    New(FieldValue),
 }
 
 struct DecodedEntityField {
@@ -231,6 +253,19 @@ where
             .find_map(|rewriter| {
                 rewriter.replace_entity_field(ctx, event, entity, field_name, value)
             })
+    }
+
+    fn add_entity_fields(&mut self, event: EntityEvents, entity: &Entity) -> Vec<(String, FieldValue)> {
+        let ctx = &self.parser.context;
+        self.rewriters
+            .iter_mut()
+            .filter(|rewriter| {
+                rewriter
+                    .interests()
+                    .contains(RewriteInterests::ENTITY_FIELDS)
+            })
+            .flat_map(|rewriter| rewriter.add_entity_fields(ctx, event, entity))
+            .collect()
     }
 
     fn has_rewriters(&self, interests: RewriteInterests) -> bool {
